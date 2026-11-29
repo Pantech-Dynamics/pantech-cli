@@ -50,7 +50,7 @@ by id (fn_…) or by name.`,
 	}
 	cmd.AddCommand(newFunctionsListCmd(a), newFunctionsGetCmd(a), newFunctionsCreateCmd(a), newFunctionsUpdateCmd(a),
 		newFunctionsDeleteCmd(a), newFunctionsDeployCmd(a), newFunctionsVersionsCmd(a), newFunctionsRollbackCmd(a),
-		newFunctionsInvokeCmd(a), newFunctionsLogsCmd(a), newFunctionsMetricsCmd(a), newFunctionsKeysCmd(a),
+		newFunctionsInvokeCmd(a), newFunctionsAsyncCmd(a), newFunctionsLogsCmd(a), newFunctionsMetricsCmd(a), newFunctionsKeysCmd(a),
 		newFunctionsSchedulesCmd(a))
 	return cmd
 }
@@ -627,20 +627,52 @@ func newFunctionsRollbackCmd(a *app) *cobra.Command {
 
 func newFunctionsInvokeCmd(a *app) *cobra.Command {
 	var data string
+	var async bool
+	var maxRetries int
+	var maxAge time.Duration
 	cmd := &cobra.Command{
 		Use:   "invoke <function>",
 		Short: "Run a function once with an event and print what it returned",
 		Long: `Run a function once and wait for its handler, up to 60 seconds. The event is
 --data (JSON, or @file), else stdin when it is not a terminal, else {}. Billed
-and logged like a call to its URL; it is sent once, never retried.`,
+and logged like a call to its URL; it is sent once, never retried.
+
+With --async the event (at most 256 KiB) is handed over and the command returns
+at once with the invocation's id: the function runs it shortly, a failed
+handler is tried again --max-retries times (0 to 2, default 2, after 1 and 2
+minutes), and it expires after --max-age (1m to 6h, default 6h). A failure is
+the function.async_invocation_failed webhook event. Follow it with
+pantech functions async get.`,
 		Example: `  pantech functions invoke hello --data '{"query":{"name":"Ada"}}'
   pantech functions invoke hello --data @event.json
-  echo '{"ping":true}' | pantech functions invoke hello`,
+  echo '{"ping":true}' | pantech functions invoke hello
+  pantech functions invoke worker --async --data '{"order":42}' --max-retries 1 --max-age 30m`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			event, err := readEvent(data)
 			if err != nil {
 				return &usageError{err, cmd}
+			}
+			if !async && (cmd.Flags().Changed("max-retries") || cmd.Flags().Changed("max-age")) {
+				return &usageError{errors.New("--max-retries and --max-age go with --async"), cmd}
+			}
+			q := url.Values{}
+			if async {
+				if len(event) > 256<<10 {
+					return &usageError{errors.New("an --async event is at most 256 KiB"), cmd}
+				}
+				if cmd.Flags().Changed("max-retries") {
+					if maxRetries < 0 || maxRetries > 2 {
+						return &usageError{errors.New("--max-retries must be 0, 1 or 2"), cmd}
+					}
+					q.Set("max_retries", strconv.Itoa(maxRetries))
+				}
+				if cmd.Flags().Changed("max-age") {
+					if maxAge < time.Minute || maxAge > 6*time.Hour || maxAge%time.Second != 0 {
+						return &usageError{errors.New("--max-age must be whole seconds from 1m to 6h"), cmd}
+					}
+					q.Set("max_event_age_seconds", strconv.Itoa(int(maxAge/time.Second)))
+				}
 			}
 			c, err := a.client()
 			if err != nil {
@@ -649,6 +681,23 @@ and logged like a call to its URL; it is sent once, never retried.`,
 			id, err := resolveFunction(cmd, c, args[0])
 			if err != nil {
 				return functionError(err)
+			}
+			if async {
+				var inv api.FunctionAsyncInvocation
+				res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodPost, Path: functionPath(id) + "/async-invocations", Query: q, Body: event}, &inv)
+				if err != nil {
+					return functionError(err)
+				}
+				switch {
+				case a.out.JSON:
+					a.out.RawJSON(res.Body)
+				case a.out.Quiet:
+					a.out.Line("%s", inv.ID)
+				default:
+					a.out.Success("Queued %s: %s runs it shortly.", inv.ID, args[0])
+					a.out.Next("Follow it", "pantech functions async get "+args[0]+" "+inv.ID)
+				}
+				return nil
 			}
 			var r api.FunctionInvokeResult
 			res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodPost, Path: functionPath(id) + "/invocations", Body: event, NoRetry: true}, &r)
@@ -670,6 +719,98 @@ and logged like a call to its URL; it is sent once, never retried.`,
 		},
 	}
 	cmd.Flags().StringVar(&data, "data", "", "the event: JSON, or @file to read it from a file")
+	cmd.Flags().BoolVar(&async, "async", false, "hand the event over and return at once; the function runs it shortly, with retries")
+	cmd.Flags().IntVar(&maxRetries, "max-retries", 2, "with --async: how often a failed handler is tried again, 0 to 2")
+	cmd.Flags().DurationVar(&maxAge, "max-age", 6*time.Hour, "with --async: how long it may wait for a successful run, 1m to 6h")
+	return cmd
+}
+
+// newFunctionsAsyncCmd reads async invocations back.
+func newFunctionsAsyncCmd(a *app) *cobra.Command {
+	cmd := &cobra.Command{Use: "async", Short: "Follow events handed to a function with invoke --async"}
+	var status string
+	list := &cobra.Command{
+		Use: "list <function>", Aliases: []string{"ls"}, Short: "List a function's async invocations, newest first", Args: cobra.ExactArgs(1),
+		Example: `  pantech functions async list worker
+  pantech functions async list worker --status failed`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if status != "" && !slices.Contains([]string{"queued", "succeeded", "failed", "expired"}, status) {
+				return &usageError{errors.New("--status must be queued, succeeded, failed or expired"), cmd}
+			}
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveFunction(cmd, c, args[0])
+			if err != nil {
+				return functionError(err)
+			}
+			var q url.Values
+			if status != "" {
+				q = url.Values{"status": {status}}
+			}
+			items, raw, err := listItems[api.FunctionAsyncInvocation](cmd, c, functionPath(id)+"/async-invocations", q)
+			if err != nil {
+				return functionError(err)
+			}
+			if printList(a, items, raw, func(i api.FunctionAsyncInvocation) string { return i.ID }, "No async invocations.", "") {
+				return nil
+			}
+			rows := make([][]string, len(items))
+			for i, it := range items {
+				last := "-"
+				if it.LastOutcome != nil {
+					last = *it.LastOutcome
+				}
+				rows[i] = []string{a.out.Dim(it.ID), a.out.State(it.Status), strconv.Itoa(it.Attempts), last, output.Ago(&it.CreatedAt)}
+			}
+			a.out.Table([]string{"id", "status", "attempts", "last outcome", "accepted"}, rows)
+			return nil
+		},
+	}
+	list.Flags().StringVar(&status, "status", "", "only queued, succeeded, failed or expired")
+	get := &cobra.Command{
+		Use: "get <function> <invocation>", Short: "Show one async invocation", Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveFunction(cmd, c, args[0])
+			if err != nil {
+				return functionError(err)
+			}
+			var inv api.FunctionAsyncInvocation
+			res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodGet, Path: functionPath(id) + "/async-invocations/" + url.PathEscape(args[1])}, &inv)
+			if err != nil {
+				return functionError(err)
+			}
+			if a.out.JSON {
+				a.out.RawJSON(res.Body)
+				return nil
+			}
+			last, request := "-", "-"
+			if inv.LastOutcome != nil {
+				last = *inv.LastOutcome
+			}
+			if inv.LastRequestID != nil {
+				request = *inv.LastRequestID
+			}
+			d := output.Detail{
+				Title: inv.ID, State: a.out.State(inv.Status), Subtitle: args[0],
+				Sections: [][]output.Pair{
+					{{"Attempts", strconv.Itoa(inv.Attempts) + " of " + strconv.Itoa(inv.MaxRetries+1)}, {"Last outcome", last}, {"Last request", request}},
+					{{"Accepted", output.When(&inv.CreatedAt)}, {"Next attempt", output.When(inv.NextAttemptAt)}, {"Finished", output.When(inv.FinishedAt)}},
+				},
+			}
+			if inv.LastRequestID != nil {
+				d.Next = [][2]string{{"Its output", "pantech functions logs " + args[0] + " --request " + *inv.LastRequestID}}
+			}
+			a.out.Print(d)
+			return nil
+		},
+	}
+	cmd.AddCommand(list, get)
 	return cmd
 }
 

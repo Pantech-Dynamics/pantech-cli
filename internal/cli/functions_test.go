@@ -1,0 +1,268 @@
+package cli
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime"
+	"mime/multipart"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+const (
+	functionBody = `{"id":"fn_1","name":"hello","zone_id":"af-abj-1","url":"https://k3j9.fn.pantechdynamics.com","auth":"key",
+"max_concurrency":10,"latest_version":1,"active_version":1,"state":"active","created_at":"2026-11-29T09:00:00Z"}`
+	functionsList = `{"data":[` + functionBody + `]}`
+	deployBody    = `{"operation_id":"op_1","status":"submitting","version":{"number":2,"runtime":"nodejs22","handler":"index.handler",
+"memory_mib":128,"timeout_seconds":30,"environment":[],"state":"building","failure_reason":null,"active":false}}`
+	versionsBuilding = `{"data":[{"number":2,"runtime":"nodejs22","handler":"index.handler","memory_mib":128,"state":"building","active":false}]}`
+	versionsReady    = `{"data":[{"number":2,"runtime":"nodejs22","handler":"index.handler","memory_mib":128,"state":"ready","active":true}]}`
+)
+
+// byName answers the lookup a function named by name makes.
+func functionsByName(f *fakeAPI) { f.on("GET /functions", 200, functionsList) }
+
+func TestFunctionsCreatePublic(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("POST /functions", 201, functionBody)
+	r := run(t, srv, "", "functions", "create", "hello", "--public", "--max-concurrency", "20")
+	if r.err != nil || !strings.Contains(r.stderr, "k3j9.fn.pantechdynamics.com") {
+		t.Fatalf("stderr %q err %v", r.stderr, r.err)
+	}
+	if body := f.sentJSON("POST", "/functions"); body["auth"] != "public" || body["max_concurrency"] != float64(20) || body["zone_id"] != "af-abj-1" {
+		t.Fatalf("body %v", body)
+	}
+}
+
+func TestFunctionsDeployOneFileWithSecretsWaitsUntilReady(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	functionsByName(f)
+	f.on("POST /functions/fn_1/deploy", 202, deployBody)
+	f.on("GET /functions/fn_1/versions", 200, versionsBuilding).on("GET /functions/fn_1/versions", 200, versionsReady)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "index.mjs")
+	if err := os.WriteFile(file, []byte("export function handler() { return 1 }"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, srv, "", "functions", "deploy", "hello", file, "--runtime", "nodejs22", "--env", "API_URL=https://x.example", "--secret", "TOKEN=s3cret=v")
+	if r.err != nil || !strings.Contains(r.stderr, "Version 2 of hello is serving") {
+		t.Fatalf("stderr %q err %v", r.stderr, r.err)
+	}
+	body := f.sentJSON("POST", "/functions/fn_1/deploy")
+	src := body["source"].(map[string]any)
+	if body["runtime"] != "nodejs22" || src["filename"] != "index.mjs" || !strings.Contains(src["content"].(string), "handler") {
+		t.Fatalf("body %v", body)
+	}
+	env := body["environment"].([]any)
+	if len(env) != 2 || env[1].(map[string]any)["value"] != "s3cret=v" || env[1].(map[string]any)["secret"] != true {
+		t.Fatalf("environment %v", env)
+	}
+	if strings.Contains(r.stdout+r.stderr, "s3cret") {
+		t.Fatal("the secret was printed")
+	}
+}
+
+func TestFunctionsDeployFolderZipsItWithoutNodeModules(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("POST /functions/fn_1/deploy", 202, deployBody)
+	dir := t.TempDir()
+	for path, content := range map[string]string{
+		"index.mjs": "export function handler() {}", "package.json": "{}", "lib/util.mjs": "export const x = 1",
+		"node_modules/big/index.js": "x", ".git/HEAD": "ref",
+	} {
+		full := filepath.Join(dir, path)
+		_ = os.MkdirAll(filepath.Dir(full), 0o755)
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := run(t, srv, "", "functions", "deploy", "fn_1", dir, "--runtime", "nodejs22", "--no-wait"); r.err != nil {
+		t.Fatal(r.err)
+	}
+	sent := f.sent("POST", "/functions/fn_1/deploy")
+	if len(sent) != 1 {
+		t.Fatalf("%d deploys", len(sent))
+	}
+	_, params, err := mime.ParseMediaType(sent[0].Header.Get("Content-Type"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mr := multipart.NewReader(bytes.NewReader(sent[0].Body), params["boundary"])
+	var names, files []string
+	for {
+		p, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(p)
+		names = append(names, p.FormName())
+		switch p.FormName() {
+		case "spec":
+			var spec map[string]any
+			if json.Unmarshal(b, &spec) != nil || spec["runtime"] != "nodejs22" || spec["source"] != nil {
+				t.Fatalf("spec %s", b)
+			}
+		case "code":
+			zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, zf := range zr.File {
+				files = append(files, zf.Name)
+			}
+		}
+	}
+	sort.Strings(files)
+	if strings.Join(names, ",") != "spec,code" || strings.Join(files, ",") != "index.mjs,lib/util.mjs,package.json" {
+		t.Fatalf("parts %v, files %v", names, files)
+	}
+}
+
+func TestFunctionsDeployReportsAFailedBuild(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("POST /functions/fn_1/deploy", 202, deployBody)
+	f.on("GET /functions/fn_1/versions", 200, `{"data":[{"number":2,"state":"failed","failure_reason":"index.mjs does not export a function \"handler\"","active":false}]}`)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "main.py")
+	_ = os.WriteFile(file, []byte("x = 1"), 0o644)
+	r := run(t, srv, "", "functions", "deploy", "fn_1", file, "--runtime", "python3.13")
+	if r.err == nil || !strings.Contains(r.err.Error(), "does not export") || !strings.Contains(r.err.Error(), "still serves") {
+		t.Fatalf("err %v", r.err)
+	}
+}
+
+func TestFunctionsDeployRefusesBadInputBeforeCalling(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	dir := t.TempDir()
+	big := filepath.Join(dir, "big.mjs")
+	_ = os.WriteFile(big, bytes.Repeat([]byte("x"), 300<<10), 0o644)
+	for _, args := range [][]string{
+		{"functions", "deploy", "fn_1", big, "--runtime", "nodejs22"},
+		{"functions", "deploy", "fn_1", big, "--runtime", "ruby"},
+		{"functions", "deploy", "fn_1", big, "--runtime", "nodejs22", "--env", "NOEQUALS"},
+	} {
+		if r := run(t, srv, "", args...); r.err == nil {
+			t.Errorf("%v: accepted", args)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("%d calls reached the API", len(f.calls))
+	}
+}
+
+func TestFunctionsInvokeFromDataAndStdin(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("POST /functions/fn_1/invocations", 200, `{"request_id":"req_1","version":2,"outcome":"ok","duration_ms":12,"response":{"status":200,"body":"hi"}}`)
+	r := run(t, srv, "", "functions", "invoke", "fn_1", "--data", `{"name":"Ada"}`)
+	if r.err != nil || !strings.Contains(r.stdout, `"body":"hi"`) {
+		t.Fatalf("stdout %q err %v", r.stdout, r.err)
+	}
+	if r := run(t, srv, `{"piped":true}`, "functions", "invoke", "fn_1"); r.err != nil {
+		t.Fatal(r.err)
+	}
+	sent := f.sent("POST", "/functions/fn_1/invocations")
+	if len(sent) != 2 || string(sent[0].Body) != `{"name":"Ada"}` || string(sent[1].Body) != `{"piped":true}` {
+		t.Fatalf("sent %q", sent)
+	}
+	if r := run(t, srv, "", "functions", "invoke", "fn_1", "--data", "{not json"); r.err == nil {
+		t.Fatal("bad JSON accepted")
+	}
+}
+
+func TestFunctionsInvokeErrorPointsAtTheLogs(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("POST /functions/fn_1/invocations", 200, `{"request_id":"req_9","version":2,"outcome":"error","duration_ms":3,"response":null}`)
+	r := run(t, srv, "", "functions", "invoke", "fn_1")
+	if r.err == nil || !strings.Contains(r.err.Error(), "--request req_9") {
+		t.Fatalf("err %v", r.err)
+	}
+}
+
+func TestFunctionsLogsFiltersAndShowsOneCall(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("GET /functions/fn_1/invocations", 200, `{"data":[{"request_id":"req_2","version":2,"started_at":"2026-11-29T09:01:00Z","duration_ms":5,"outcome":"error","status":502,"line_count":1},
+{"request_id":"req_1","version":2,"started_at":"2026-11-29T09:00:00Z","duration_ms":4,"outcome":"error","status":502,"line_count":0}],"next_cursor":null}`)
+	f.on("GET /functions/fn_1/invocations/req_2", 200, `{"request_id":"req_2","version":2,"started_at":"2026-11-29T09:01:00Z","duration_ms":5,"outcome":"error","status":502,"line_count":1,
+"lines":[{"at":"2026-11-29T09:01:00Z","stream":"stderr","text":"boom"}]}`)
+	r := run(t, srv, "", "functions", "logs", "fn_1", "--outcome", "error", "--search", "boom")
+	if r.err != nil || strings.Index(r.stdout, "req_1") > strings.Index(r.stdout, "req_2") {
+		t.Fatalf("not oldest first: %q %v", r.stdout, r.err)
+	}
+	if q := f.sent("GET", "/functions/fn_1/invocations")[0].Query; !strings.Contains(q, "outcome=error") || !strings.Contains(q, "q=boom") {
+		t.Fatalf("query %q", q)
+	}
+	if r := run(t, srv, "", "functions", "logs", "fn_1", "--request", "req_2"); r.err != nil || !strings.Contains(r.stdout, "boom") {
+		t.Fatalf("one call: %q %v", r.stdout, r.err)
+	}
+}
+
+func TestFunctionsKeyIsPrintedOnceAloneOnStdout(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("POST /functions/fn_1/keys", 201, `{"id":"fnk_1","name":"ci","hint":"x9","created_at":"2026-11-29T09:00:00Z","revoked_at":null,"key":"pfk_secretvalue"}`)
+	r := run(t, srv, "", "functions", "keys", "create", "fn_1", "--name", "ci")
+	if r.err != nil || strings.TrimSpace(r.stdout) != "pfk_secretvalue" || strings.Contains(r.stderr, "pfk_secretvalue") {
+		t.Fatalf("stdout %q stderr %q err %v", r.stdout, r.stderr, r.err)
+	}
+}
+
+func TestFunctionsDestructiveCommandsAsk(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("DELETE /functions/fn_1", 202, `{"operation_id":"op_1","resource_id":"fn_1","status":"submitting"}`)
+	f.on("DELETE /functions/fn_1/keys/fnk_1", 200, `{"id":"fnk_1","name":"ci","hint":"x9","revoked_at":"2026-11-29T09:00:00Z"}`)
+	f.on("POST /functions/fn_1/versions/1/activate", 200, functionBody)
+	for _, args := range [][]string{
+		{"functions", "delete", "fn_1"},
+		{"functions", "keys", "revoke", "fn_1", "fnk_1"},
+		{"functions", "rollback", "fn_1", "1"},
+	} {
+		if r := run(t, srv, "", args...); r.err == nil {
+			t.Errorf("%v: ran without --yes and no terminal", args)
+		}
+		if r := run(t, srv, "", append(args, "--yes")...); r.err != nil {
+			t.Errorf("%v --yes: %v", args, r.err)
+		}
+	}
+	if n := len(f.sent("DELETE", "/functions/fn_1")); n != 1 {
+		t.Fatalf("%d deletes, want 1 (only with --yes)", n)
+	}
+}
+
+func TestFunctionsSchedules(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	sched := `{"id":"fns_1","expression":"0 6 * * 1-5","time_zone":"Africa/Lagos","description":"","state":"active","next_run_at":"2026-12-01T05:00:00Z"}`
+	f.on("POST /functions/fn_1/schedules", 201, sched)
+	f.on("PATCH /functions/fn_1/schedules/fns_1", 200, strings.Replace(sched, `"active"`, `"paused"`, 1))
+	if r := run(t, srv, "", "functions", "schedules", "create", "fn_1", "--cron", "0 6 * * 1-5", "--tz", "Africa/Lagos", "--input", `{"full":true}`); r.err != nil {
+		t.Fatal(r.err)
+	}
+	body := f.sentJSON("POST", "/functions/fn_1/schedules")
+	if body["expression"] != "0 6 * * 1-5" || body["time_zone"] != "Africa/Lagos" || body["input"].(map[string]any)["full"] != true {
+		t.Fatalf("body %v", body)
+	}
+	if r := run(t, srv, "", "functions", "schedules", "pause", "fn_1", "fns_1"); r.err != nil || !strings.Contains(r.stderr, "paused") {
+		t.Fatalf("pause %q %v", r.stderr, r.err)
+	}
+	if body := f.sentJSON("PATCH", "/functions/fn_1/schedules/fns_1"); body["state"] != "paused" {
+		t.Fatalf("pause body %v", body)
+	}
+}
+
+func TestFunctionsMetricsPeriod(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("GET /functions/fn_1/metrics", 200, `{"period":"1h","total":{"requests":3,"errors":1,"p95_ms":9},"month":{"requests":100,"gib_seconds":1.5}}`)
+	r := run(t, srv, "", "functions", "metrics", "fn_1", "--period", "1h")
+	if r.err != nil || !strings.Contains(r.stdout, "9 ms") || f.sent("GET", "/functions/fn_1/metrics")[0].Query != "period=1h" {
+		t.Fatalf("stdout %q err %v", r.stdout, r.err)
+	}
+	if r := run(t, srv, "", "functions", "metrics", "fn_1", "--period", "1y"); r.err == nil {
+		t.Fatal("a bad period was accepted")
+	}
+}

@@ -81,6 +81,9 @@ pantech registry namespace [get | set <name>] | login                (alias: cr)
 pantech registry repos list | create | get | update | delete
 pantech registry tags list | get | delete
 pantech registry tokens list | create | revoke
+pantech functions list | get | create | update | delete | deploy | versions | rollback | invoke | logs | metrics   (alias: fn)
+pantech functions keys list | create | revoke
+pantech functions schedules list | create | pause | resume | delete
 pantech object-storage [status] | settings --block-public-access=true|false | usage [--range 24h|7d|30d] | keys list | create | revoke   (alias: s3)
 pantech buckets list | shared | get | create | update | stats | empty | delete
 pantech buckets cors get|set | lifecycle get|set | tags get|set | object-lock get|set
@@ -428,6 +431,24 @@ Registry tokens log in to the registry only, never to the API: `pull`, or `push`
 alone on stdout. `repos delete`, `tags delete`, `tokens revoke` and making a
 repository public ask first (`--yes` to skip). A retention flag of `0` (or
 `--keep-pattern ""`) removes that rule, and `--no-retention` removes them all.
+
+### Serverless functions
+
+```sh
+pantech functions create hello --public
+pantech functions deploy hello ./hello --runtime nodejs22 --secret TOKEN="$TOKEN"   # waits until it serves
+curl https://<slug>.fn.pantechdynamics.com/?name=Ada
+pantech functions invoke hello --data '{"query":{"name":"Ada"}}'
+pantech functions logs hello --follow
+pantech functions schedules create hello --cron "0 6 * * *" --tz Africa/Lagos
+pantech functions rollback hello 1
+```
+
+`deploy` takes one file (up to 256 KiB), a folder, which it zips (leaving out `.git`, `node_modules`,
+`__pycache__` and virtualenvs; `package.json` or `requirements.txt` dependencies install at build), or a
+`.zip` up to 25 MiB. Each deploy carries its whole environment, so pass every `--env` and `--secret`
+again. A protected function's callers send a key from `pantech functions keys create`. See the
+[guide](https://docs.pantechdynamics.com/compute/serverless-functions).
 
 ### Object storage (beta)
 

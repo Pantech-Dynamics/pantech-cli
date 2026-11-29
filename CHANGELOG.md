@@ -9,6 +9,25 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+## v0.12.0 — 2026-11-29
+
+### Added
+
+- `pantech functions` (alias `fn`): serverless functions.
+  - `list`, `get`, `create <name> [--public] [--max-concurrency N]`, `update --access key|public`, `delete`.
+  - `deploy <function> <file, folder or .zip> --runtime nodejs22|python3.13` sends one file inline, or a
+    folder (zipped for you without .git, node_modules, __pycache__ or virtualenvs) or a zip as multipart.
+    It takes `--handler`, `--memory`, `--timeout`, repeatable `--env NAME=VALUE` and
+    `--secret NAME=VALUE` (stored encrypted, never shown), and waits until the version serves or prints
+    why its build failed (`--no-wait` to return at once).
+  - `versions` and `rollback <function> <version>`.
+  - `invoke` with `--data JSON|@file` or piped stdin, sent once, never retried.
+  - `logs` with `--outcome`, `--search`, `--request <id>` for one call's lines, and `--follow`.
+  - `metrics --period 1h|6h|24h|7d|14d`.
+  - `keys list|create|revoke`; a new key is printed once, alone on stdout.
+  - `schedules list|create --cron … [--tz] [--input]|pause|resume|delete`.
+  - Deleting, revoking, rolling back and making a function public ask first (`--yes` to skip).
+
 ## v0.11.0 — 2026-11-28
 
 ### Added

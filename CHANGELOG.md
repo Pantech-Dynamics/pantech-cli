@@ -9,6 +9,14 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+## v0.14.0 — 2026-11-29
+
+### Added
+
+- `pantech functions invoke --async` hands a function an event to run later (`--max-retries`, `--max-age`) and
+  prints the invocation's id; `pantech functions async list` (with `--status`) and `pantech functions async get`
+  follow it, with a pointer to the last attempt's logs.
+
 ## v0.13.0 — 2026-11-29
 
 ### Added

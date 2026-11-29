@@ -123,3 +123,18 @@ type FunctionSchedule struct {
 	LastRunAt   *string `json:"last_run_at"`
 	LastOutcome *string `json:"last_outcome"`
 }
+
+// FunctionAsyncInvocation is an event handed to a function to run later.
+type FunctionAsyncInvocation struct {
+	ID                 string  `json:"id"`
+	FunctionID         string  `json:"function_id"`
+	Status             string  `json:"status"`
+	Attempts           int     `json:"attempts"`
+	MaxRetries         int     `json:"max_retries"`
+	MaxEventAgeSeconds int     `json:"max_event_age_seconds"`
+	LastOutcome        *string `json:"last_outcome"`
+	LastRequestID      *string `json:"last_request_id"`
+	CreatedAt          string  `json:"created_at"`
+	NextAttemptAt      *string `json:"next_attempt_at"`
+	FinishedAt         *string `json:"finished_at"`
+}

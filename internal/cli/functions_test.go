@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -288,5 +289,42 @@ func TestFunctionsDeployEveryRuntime(t *testing.T) {
 	r := run(t, srv, "", "functions", "deploy", "hello", file, "--runtime", "java21")
 	if r.err == nil || !strings.Contains(r.err.Error(), "go1.25") {
 		t.Fatalf("java21: want a refusal naming the runtimes, got %v", r.err)
+	}
+}
+
+const asyncBody = `{"id":"fna_1","function_id":"fn_1","status":"failed","attempts":3,"max_retries":2,"max_event_age_seconds":21600,
+"last_outcome":"error","last_request_id":"req_9","created_at":"2026-11-29T09:00:00Z","next_attempt_at":null,"finished_at":"2026-11-29T09:03:00Z"}`
+
+// --async hands the event over with its options and prints the id; async
+// list and get read it back; options without --async are refused.
+func TestFunctionsInvokeAsync(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	functionsByName(f)
+	f.on("POST /functions/fn_1/async-invocations", 202, strings.Replace(asyncBody, `"status":"failed"`, `"status":"queued"`, 1))
+	r := run(t, srv, "", "functions", "invoke", "hello", "--async", "--data", `{"order":42}`, "--max-retries", "1", "--max-age", "30m")
+	if r.err != nil || !strings.Contains(r.stderr, "Queued fna_1") {
+		t.Fatalf("stderr %q err %v", r.stderr, r.err)
+	}
+	calls := f.sent("POST", "/functions/fn_1/async-invocations")
+	q, _ := url.ParseQuery(calls[0].Query)
+	if len(calls) != 1 || q.Get("max_retries") != "1" || q.Get("max_event_age_seconds") != "1800" || calls[0].IdempotencyKey == "" {
+		t.Fatalf("calls %+v", calls)
+	}
+	if body := f.sentJSON("POST", "/functions/fn_1/async-invocations"); body["order"] != float64(42) {
+		t.Fatalf("body %v", body)
+	}
+	if r := run(t, srv, "", "functions", "invoke", "hello", "--max-retries", "1"); r.err == nil {
+		t.Fatal("--max-retries without --async was accepted")
+	}
+
+	f.on("GET /functions/fn_1/async-invocations/fna_1", 200, asyncBody)
+	r = run(t, srv, "", "functions", "async", "get", "hello", "fna_1")
+	if r.err != nil || !strings.Contains(r.stdout, "3 of 3") || !strings.Contains(r.stdout, "req_9") {
+		t.Fatalf("get stdout %q err %v", r.stdout, r.err)
+	}
+	f.on("GET /functions/fn_1/async-invocations", 200, `{"data":[`+asyncBody+`],"next_cursor":null}`)
+	r = run(t, srv, "", "functions", "async", "list", "hello", "--status", "failed")
+	if r.err != nil || !strings.Contains(r.stdout, "fna_1") {
+		t.Fatalf("list stdout %q err %v", r.stdout, r.err)
 	}
 }

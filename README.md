@@ -436,7 +436,8 @@ repository public ask first (`--yes` to skip). A retention flag of `0` (or
 
 ```sh
 pantech functions create hello --public
-pantech functions deploy hello ./hello --runtime nodejs22 --secret TOKEN="$TOKEN"   # waits until it serves
+pantech functions deploy hello ./hello --runtime nodejs24 --secret TOKEN="$TOKEN"   # waits until it serves
+pantech functions deploy worker ./worker --runtime go1.25   # also python3.14, bun1.3, ruby3.3, php8.4…
 curl https://<slug>.fn.pantechdynamics.com/?name=Ada
 pantech functions invoke hello --data '{"query":{"name":"Ada"}}'
 pantech functions logs hello --follow

@@ -266,3 +266,27 @@ func TestFunctionsMetricsPeriod(t *testing.T) {
 		t.Fatal("a bad period was accepted")
 	}
 }
+
+func TestFunctionsDeployEveryRuntime(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "handler.go")
+	if err := os.WriteFile(file, []byte("package main"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, rt := range functionRuntimes {
+		f, srv := newFakeAPI(t)
+		functionsByName(f)
+		f.on("POST /functions/fn_1/deploy", 202, deployBody)
+		if r := run(t, srv, "", "functions", "deploy", "hello", file, "--runtime", rt, "--no-wait"); r.err != nil {
+			t.Fatalf("%s: %v", rt, r.err)
+		}
+		if body := f.sentJSON("POST", "/functions/fn_1/deploy"); body["runtime"] != rt {
+			t.Fatalf("%s: body %v", rt, body)
+		}
+	}
+	_, srv := newFakeAPI(t)
+	r := run(t, srv, "", "functions", "deploy", "hello", file, "--runtime", "java21")
+	if r.err == nil || !strings.Contains(r.err.Error(), "go1.25") {
+		t.Fatalf("java21: want a refusal naming the runtimes, got %v", r.err)
+	}
+}

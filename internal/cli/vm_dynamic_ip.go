@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +36,10 @@ func validDynamicIPConnections(s string) bool {
 	return s == "keep" || s == "move"
 }
 
+func validDynamicIPFallback(s string) bool {
+	return s == "static" || s == "block"
+}
+
 func newVMDynamicIPCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "dynamic-ip",
@@ -57,6 +64,7 @@ agent 0.5.0 or newer.`,
 		newVMDynamicIPGetCmd(a),
 		newVMDynamicIPSetCmd(a),
 		newVMDynamicIPRotateCmd(a),
+		newVMDynamicIPHistoryCmd(a),
 		newVMDynamicIPOffCmd(a),
 	)
 	return cmd
@@ -111,14 +119,14 @@ func newVMDynamicIPGetCmd(a *app) *cobra.Command {
 }
 
 func newVMDynamicIPSetCmd(a *app) *cobra.Command {
-	var schedule, connections string
-	var onDemand, noWait bool
+	var schedule, connections, fallback string
+	var onDemand, pause, resume, noWait bool
 	cmd := &cobra.Command{
 		Use:     "set <vm>",
 		Aliases: []string{"enable", "on", "update"},
 		Short:   "Turn on or update dynamic IP on a VM",
 		Long: `Turn on dynamic IP on a standard VM, or update its schedule, connection
-handling or on-demand setting.
+handling, fallback policy (kill switch), schedule pause or on-demand setting.
 
 Surcharges on the VM's plan price: every_12_hours (+60%), daily (+50%),
 weekly (+40%), monthly (+30%), and --on-demand (+95%).
@@ -126,7 +134,8 @@ weekly (+40%), monthly (+30%), and --on-demand (+95%).
 Waits while dynamic IP is enabling unless --no-wait is given. Exits with 5
 if enabling finishes in the failed state.`,
 		Example: `  pantech vm dynamic-ip set web-1 --schedule weekly
-  pantech vm dynamic-ip set web-1 --schedule daily --connections move --on-demand`,
+  pantech vm dynamic-ip set web-1 --schedule daily --fallback block
+  pantech vm dynamic-ip set web-1 --schedule daily --pause`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pct, ok := validDynamicIPSchedule(schedule)
@@ -135,6 +144,12 @@ if enabling finishes in the failed state.`,
 			}
 			if !validDynamicIPConnections(connections) {
 				return &usageError{fmt.Errorf("--connections must be keep or move (got %q)", connections), cmd}
+			}
+			if cmd.Flags().Changed("fallback") && !validDynamicIPFallback(fallback) {
+				return &usageError{fmt.Errorf("--fallback must be static or block (got %q)", fallback), cmd}
+			}
+			if pause && resume {
+				return &usageError{errors.New("--pause and --resume cannot be used together"), cmd}
 			}
 			c, err := a.client()
 			if err != nil {
@@ -158,14 +173,23 @@ if enabling finishes in the failed state.`,
 			if cmd.Flags().Changed("on-demand") {
 				body["on_demand"] = onDemand
 			}
+			if cmd.Flags().Changed("fallback") {
+				body["fallback_policy"] = fallback
+			}
+			if pause {
+				body["paused"] = true
+			} else if resume {
+				body["paused"] = false
+			}
 			path := dynamicIPPath(id)
 			var d api.DynamicIP
 			res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodPut, Path: path, Body: body}, &d)
 			if err != nil {
 				err = api.AsFlags(err, map[string]string{
-					"schedule":    "--schedule",
-					"connections": "--connections",
-					"on_demand":   "--on-demand",
+					"schedule":        "--schedule",
+					"connections":     "--connections",
+					"on_demand":       "--on-demand",
+					"fallback_policy": "--fallback",
 				})
 				return dynamicIPError(cmd, c, id, args[0], err)
 			}
@@ -232,6 +256,9 @@ if enabling finishes in the failed state.`,
 	f.StringVar(&schedule, "schedule", "", "rotation schedule: every_12_hours (+60%), daily (+50%), weekly (+40%), monthly (+30%) (required)")
 	f.StringVar(&connections, "connections", "keep", "what to do with open outbound connections on rotation: keep or move")
 	f.BoolVar(&onDemand, "on-demand", false, "allow immediate manual rotations (+95% surcharge; up to 10 per 24h)")
+	f.StringVar(&fallback, "fallback", "static", "if the dynamic IP path is unreachable: static (fall back) or block (kill switch, requires agent 0.5.3+)")
+	f.BoolVar(&pause, "pause", false, "pause scheduled rotations while holding the current dynamic IP")
+	f.BoolVar(&resume, "resume", false, "resume paused scheduled rotations")
 	f.BoolVar(&noWait, "no-wait", false, "return immediately without waiting for dynamic IP to become active")
 	_ = cmd.MarkFlagRequired("schedule")
 	return cmd
@@ -288,6 +315,83 @@ enabled on the VM and consumes 1 of the 10 on-demand rotations allowed per
 			return nil
 		},
 	}
+}
+
+func newVMDynamicIPHistoryCmd(a *app) *cobra.Command {
+	var format string
+	cmd := &cobra.Command{
+		Use:     "history <vm>",
+		Aliases: []string{"events", "log"},
+		Short:   "Export or list a VM's recent dynamic IP rotation history",
+		Long: `Show or export a VM's recent dynamic IP changes (table, csv or json) for
+auditing or scripting.`,
+		Example: `  pantech vm dynamic-ip history web-1
+  pantech vm dynamic-ip history web-1 --format csv > history.csv`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if format != "table" && format != "csv" && format != "json" {
+				return &usageError{fmt.Errorf("--format must be table, csv or json (got %q)", format), cmd}
+			}
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveVM(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			var d api.DynamicIP
+			if _, err := c.Do(ctx(cmd), api.Request{Method: http.MethodGet, Path: dynamicIPPath(id)}, &d); err != nil {
+				return dynamicIPError(cmd, c, id, args[0], err)
+			}
+			if a.out.JSON || format == "json" {
+				raw, err := json.MarshalIndent(map[string]any{"instance_id": d.InstanceID, "events": d.Events}, "", "  ")
+				if err != nil {
+					return err
+				}
+				a.out.RawJSON(raw)
+				return nil
+			}
+			if format == "csv" {
+				w := csv.NewWriter(a.out.Out)
+				_ = w.Write([]string{"occurred_at", "kind", "from_address", "to_address", "degraded"})
+				for _, ev := range d.Events {
+					from, to := "", ""
+					if ev.FromAddress != nil {
+						from = *ev.FromAddress
+					}
+					if ev.ToAddress != nil {
+						to = *ev.ToAddress
+					}
+					_ = w.Write([]string{ev.OccurredAt, ev.Kind, from, to, strconv.FormatBool(ev.Degraded)})
+				}
+				w.Flush()
+				return w.Error()
+			}
+			if len(d.Events) == 0 {
+				a.out.Note("No dynamic IP changes recorded for %s yet.", args[0])
+				return nil
+			}
+			rows := make([][]string, len(d.Events))
+			for i, ev := range d.Events {
+				notes := "—"
+				if ev.Degraded {
+					notes = "degraded"
+				}
+				rows[i] = []string{
+					ev.OccurredAt,
+					ev.Kind,
+					output.Or(ev.FromAddress),
+					output.Or(ev.ToAddress),
+					notes,
+				}
+			}
+			a.out.Table([]string{"occurred_at", "event", "from", "to", "notes"}, rows)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&format, "format", "table", "output format: table, csv or json")
+	return cmd
 }
 
 func newVMDynamicIPOffCmd(a *app) *cobra.Command {
@@ -404,17 +508,29 @@ func onDemandText(d *api.DynamicIP) string {
 	return "on"
 }
 
+func fallbackPolicyText(p string) string {
+	if p == "block" {
+		return "block (kill switch)"
+	}
+	return "static"
+}
+
 func printDynamicIP(a *app, ref string, d *api.DynamicIP, showEvents bool) {
+	nextText := output.When(d.NextRotationAt)
+	if d.Paused {
+		nextText = "paused (holding current address)"
+	}
 	sections := [][]output.Pair{
 		{
 			{"Current address", output.Or(d.CurrentAddress)},
 			{"Schedule", d.Schedule},
 			{"Connections", d.Connections},
+			{"Fallback", fallbackPolicyText(d.FallbackPolicy)},
 			{"On-demand", onDemandText(d)},
 			{"Surcharge", formatSurcharge(d.SurchargePercent)},
 		},
 		{
-			{"Next rotation", output.When(d.NextRotationAt)},
+			{"Next rotation", nextText},
 			{"Last rotated", output.When(d.LastRotatedAt)},
 		},
 	}
@@ -506,6 +622,8 @@ func dynamicIPError(cmd *cobra.Command, c *api.Client, vmID, ref string, err err
 		return &hinted{err: err, hint: "Install or upgrade the Pantech agent to 0.5.0 or newer on the VM, then try again."}
 	case api.IsCode(err, "ADDRESS_ROTATION_UNAVAILABLE"):
 		return &hinted{err: err, hint: "A dynamic IP needs a standard VM whose image lists its zone under \"dynamic ip\" in \"pantech images\"."}
+	case api.IsCode(err, "ADDRESS_ROTATION_KILL_SWITCH_NEEDS_AGENT"):
+		return &hinted{err: err, hint: "Upgrade the Pantech agent to 0.5.3 or newer on the VM before enabling --fallback block."}
 	case api.IsCode(err, "ADDRESS_ROTATION_NOT_ENABLED"):
 		return &hinted{err: err, hint: "Dynamic IP is in closed beta: ask support to switch it on for your organization."}
 	case api.IsCode(err, "ADDRESS_ROTATION_ON_DEMAND_OFF"):

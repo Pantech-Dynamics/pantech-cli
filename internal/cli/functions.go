@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,7 +41,7 @@ func newFunctionsCmd(a *app) *cobra.Command {
 schedule, or when you invoke them, and stop when idle.
 
   1. pantech functions create hello --public
-  2. pantech functions deploy hello ./hello --runtime nodejs22
+  2. pantech functions deploy hello ./hello --runtime nodejs24
   3. curl https://<slug>.fn.pantechdynamics.com/
 
 deploy takes one file, a folder (zipped for you; package.json or
@@ -62,7 +63,7 @@ func functionError(err error) error {
 	case api.IsCode(err, "FUNCTION_NOT_FOUND"):
 		return fmt.Errorf("%w\nSee: pantech functions list", err)
 	case api.IsCode(err, "FUNCTION_NOT_SERVING"):
-		return fmt.Errorf("%w\nDeploy code first: pantech functions deploy <function> <path> --runtime nodejs22", err)
+		return fmt.Errorf("%w\nDeploy code first: pantech functions deploy <function> <path> --runtime nodejs24", err)
 	case api.IsCode(err, "FUNCTION_LIMIT_REACHED"):
 		return fmt.Errorf("%w\nDelete one first: pantech functions delete <function>", err)
 	case api.IsCode(err, "ACCOUNT_NOT_ACTIVE"), api.IsCode(err, "ACCOUNT_SUSPENDED"):
@@ -93,7 +94,7 @@ func functionDetail(f *api.Function) output.Detail {
 			{{"URL", f.URL}, {"Access", access}, {"Zone", f.ZoneID}},
 			{{"Serving", serving}, {"Latest version", strconv.Itoa(f.LatestVersion)}, {"Concurrency", strconv.Itoa(f.MaxConcurrency)}},
 		},
-		Next: [][2]string{{"Deploy", "pantech functions deploy " + f.Name + " <path> --runtime nodejs22"}, {"Call", "curl " + f.URL}},
+		Next: [][2]string{{"Deploy", "pantech functions deploy " + f.Name + " <path> --runtime nodejs24"}, {"Call", "curl " + f.URL}},
 	}
 }
 
@@ -193,7 +194,7 @@ its own URL once its first deploy builds. Callers need one of its keys unless
 			}
 			if !a.out.JSON && !a.out.Quiet {
 				a.out.Success("Created %s at %s.", f.Name, f.URL)
-				a.out.Next("Deploy code", "pantech functions deploy "+f.Name+" <file, folder or zip> --runtime nodejs22")
+				a.out.Next("Deploy code", "pantech functions deploy "+f.Name+" <file, folder or zip> --runtime nodejs24")
 				return nil
 			}
 			a.printFunction(&f, res.Body)
@@ -356,19 +357,26 @@ func newFunctionsDeployCmd(a *app) *cobra.Command {
 		Short: "Deploy code as a new version, and wait for it to serve",
 		Long: `Deploy a new version. <path> is one source file (up to 256 KiB), a folder
 (zipped for you, leaving out .git, node_modules, __pycache__ and virtualenvs)
-or a .zip (up to 25 MiB, 250 MiB unpacked). With a package.json or
-requirements.txt the dependencies install when it builds. The version serving
+or a .zip (up to 25 MiB, 250 MiB unpacked). With a package.json,
+requirements.txt, go.mod, Gemfile or composer.json the dependencies install
+when it builds; Go code is compiled then.
+
+Runtimes: nodejs22, nodejs24, python3.12, python3.13, python3.14, bun1.3
+(TypeScript and JavaScript), go1.25, ruby3.3 and php8.4. The version serving
 keeps serving until the new one is ready, and if its build fails.
 
 Every deploy carries its whole environment: pass each variable again.
 --secret values are stored encrypted and never shown again.`,
-		Example: `  pantech functions deploy hello index.mjs --runtime nodejs22
-  pantech functions deploy api ./api --runtime python3.13 --handler app.handler --memory 512
-  pantech functions deploy hooks hooks.zip --runtime nodejs22 --env API_URL=https://x.example --secret TOKEN="$TOKEN"`,
+		Example: `  pantech functions deploy hello index.mjs --runtime nodejs24
+  pantech functions deploy api ./api --runtime python3.14 --handler app.handler --memory 512
+  pantech functions deploy hooks hooks.zip --runtime nodejs22 --env API_URL=https://x.example --secret TOKEN="$TOKEN"
+  pantech functions deploy edge ./edge --runtime bun1.3            # index.ts
+  pantech functions deploy worker ./worker --runtime go1.25        # func Handler in package main
+  pantech functions deploy site ./site --runtime php8.4 --handler index.handler`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if runtime != "nodejs22" && runtime != "python3.13" {
-				return &usageError{errors.New("--runtime must be nodejs22 or python3.13"), cmd}
+			if !slices.Contains(functionRuntimes, runtime) {
+				return &usageError{fmt.Errorf("--runtime must be one of %s", strings.Join(functionRuntimes, ", ")), cmd}
 			}
 			env, err := parseEnv(envs, false)
 			if err != nil {
@@ -426,8 +434,8 @@ Every deploy carries its whole environment: pass each variable again.
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&runtime, "runtime", "", "nodejs22 or python3.13 (required)")
-	f.StringVar(&handler, "handler", "", "file.export for Node.js (default index.handler), module.function for Python (default main.handler)")
+	f.StringVar(&runtime, "runtime", "", "the language and version (required): "+strings.Join(functionRuntimes, ", "))
+	f.StringVar(&handler, "handler", "", "file.export for Node.js, Bun and PHP (default index.handler) and Ruby (default handler.handler); module.function for Python (default main.handler); main.Name for Go (default main.Handler)")
 	f.IntVar(&memory, "memory", 0, "MiB per instance: 128, 256, 512, 1024 or 2048 (default 128)")
 	f.IntVar(&timeout, "timeout", 0, "seconds one request may run, 1 to 900 (default 30)")
 	f.StringArrayVar(&envs, "env", nil, "an environment variable, NAME=VALUE; repeat for more")
@@ -436,6 +444,9 @@ Every deploy carries its whole environment: pass each variable again.
 	_ = cmd.MarkFlagRequired("runtime")
 	return cmd
 }
+
+// functionRuntimes are the runtimes a deploy may name: a language and its version.
+var functionRuntimes = []string{"nodejs22", "nodejs24", "python3.12", "python3.13", "python3.14", "bun1.3", "go1.25", "ruby3.3", "php8.4"}
 
 // deployRequest is the body for <path>: one file inline as JSON, a folder
 // or a .zip as multipart (spec, then code).
@@ -563,7 +574,7 @@ func newFunctionsVersionsCmd(a *app) *cobra.Command {
 			if err != nil {
 				return functionError(err)
 			}
-			if printList(a, vs, raw, func(v api.FunctionVersion) string { return strconv.Itoa(v.Number) }, "No versions yet.", "pantech functions deploy "+args[0]+" <path> --runtime nodejs22") {
+			if printList(a, vs, raw, func(v api.FunctionVersion) string { return strconv.Itoa(v.Number) }, "No versions yet.", "pantech functions deploy "+args[0]+" <path> --runtime nodejs24") {
 				return nil
 			}
 			rows := make([][]string, len(vs))

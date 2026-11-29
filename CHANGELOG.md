@@ -9,6 +9,14 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+## v0.13.0 — 2026-11-29
+
+### Added
+
+- `pantech functions deploy --runtime` takes every serverless runtime: `nodejs22`, `nodejs24`,
+  `python3.12`, `python3.13`, `python3.14`, `bun1.3` (TypeScript and JavaScript), `go1.25`,
+  `ruby3.3` and `php8.4`. The help lists them, with each language's handler form.
+
 ## v0.12.0 — 2026-11-29
 
 ### Added

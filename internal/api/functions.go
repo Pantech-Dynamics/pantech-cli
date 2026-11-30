@@ -12,6 +12,7 @@ type Function struct {
 	Name           string `json:"name"`
 	ZoneID         string `json:"zone_id"`
 	URL            string `json:"url"`
+	DefaultURL     string `json:"default_url"`
 	Auth           string `json:"auth"`
 	MaxConcurrency int    `json:"max_concurrency"`
 	LatestVersion  int    `json:"latest_version"`
@@ -26,6 +27,16 @@ type FunctionEnvVar struct {
 	Name   string `json:"name"`
 	Value  string `json:"value"`
 	Secret bool   `json:"secret"`
+	// Keep, on a deploy, keeps a secret's value from the serving version.
+	Keep bool `json:"keep,omitempty"`
+}
+
+// FunctionSecret is a project secret: its name and a digest of its value,
+// never the value.
+type FunctionSecret struct {
+	Name      string `json:"name"`
+	Digest    string `json:"digest"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // FunctionVersion is one deploy. State is building, ready or failed.

@@ -84,6 +84,7 @@ pantech registry tokens list | create | revoke
 pantech functions list | get | create | update | delete | deploy | versions | rollback | invoke | logs | metrics   (alias: fn)
 pantech functions keys list | create | revoke
 pantech functions schedules list | create | pause | resume | delete
+pantech functions secrets list | set | unset
 pantech object-storage [status] | settings --block-public-access=true|false | usage [--range 24h|7d|30d] | keys list | create | revoke   (alias: s3)
 pantech buckets list | shared | get | create | update | stats | empty | delete
 pantech buckets cors get|set | lifecycle get|set | tags get|set | object-lock get|set
@@ -439,7 +440,9 @@ pantech functions create hello --public
 pantech functions deploy hello ./hello --runtime nodejs24 --secret TOKEN="$TOKEN"   # waits until it serves
 pantech functions deploy worker ./worker --runtime go1.25   # also python3.14, bun1.3, ruby3.3, php8.4…
 pantech functions invoke worker --async --data '{"order":42}'   # runs later, retried; follow with: pantech functions async list worker
-curl https://<slug>.fn.pantechdynamics.com/?name=Ada
+curl https://hello-<project code>.fn.pantechdynamics.com/?name=Ada   # the URL get and create print
+pantech functions secrets set STRIPE_KEY="$STRIPE_KEY"   # every function gets it within a minute, no deploy
+pantech functions deploy hello --reuse-code --runtime nodejs24 --env-file .env --keep-secret TOKEN   # new settings, same code
 pantech functions invoke hello --data '{"query":{"name":"Ada"}}'
 pantech functions logs hello --follow
 pantech functions schedules create hello --cron "0 6 * * *" --tz Africa/Lagos
@@ -449,7 +452,8 @@ pantech functions rollback hello 1
 `deploy` takes one file (up to 256 KiB), a folder, which it zips (leaving out `.git`, `node_modules`,
 `__pycache__` and virtualenvs; `package.json` or `requirements.txt` dependencies install at build), or a
 `.zip` up to 25 MiB. Each deploy carries its whole environment, so pass every `--env` and `--secret`
-again. A protected function's callers send a key from `pantech functions keys create`. See the
+again, or keep a secret from the serving version with `--keep-secret NAME`; `--reuse-code` changes only
+settings. Secrets every function shares go in `pantech functions secrets`, which needs no deploy. A protected function's callers send a key from `pantech functions keys create`. See the
 [guide](https://docs.pantechdynamics.com/compute/serverless-functions).
 
 ### Object storage (beta)

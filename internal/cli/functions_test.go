@@ -436,3 +436,25 @@ func TestFunctionsGetShowsTheDefaultURL(t *testing.T) {
 		t.Fatalf("stdout %q err %v", r.stdout, r.err)
 	}
 }
+
+// A malformed secret is refused without echoing what may be its value.
+func TestFunctionsSecretErrorsNeverEchoValues(t *testing.T) {
+	_, srv := newFakeAPI(t)
+	for _, args := range [][]string{
+		{"functions", "secrets", "set", "=sk_live_LEAK"},
+		{"functions", "secrets", "set", "sk_live_LEAK"},
+		{"functions", "deploy", "fn_1", "--reuse-code", "--runtime", "nodejs22", "--secret", "=sk_live_LEAK"},
+		{"functions", "deploy", "fn_1", "--reuse-code", "--runtime", "nodejs22", "--secret", "sk_live_LEAK"},
+	} {
+		r := run(t, srv, "", args...)
+		if r.err == nil {
+			t.Errorf("%v: accepted", args)
+		}
+		if strings.Contains(r.stdout+r.stderr+r.err.Error(), "LEAK") {
+			t.Errorf("%v: the value was echoed: %v", args, r.err)
+		}
+	}
+	if r := run(t, srv, "s3cret", "functions", "secrets", "set", "", "--stdin"); r.err == nil || strings.Contains(r.err.Error(), "s3cret") {
+		t.Errorf("empty name with --stdin: %v", r.err)
+	}
+}

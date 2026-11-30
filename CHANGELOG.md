@@ -9,6 +9,13 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+## v0.15.1 — 2026-11-30
+
+### Fixed
+
+- `pantech functions secrets set` and `pantech functions deploy --secret` no longer repeat a malformed `NAME=VALUE`
+  in their error, which could show a secret value; `secrets set "" --stdin` is refused before stdin is read.
+
 ## v0.15.0 — 2026-11-30
 
 ### Added

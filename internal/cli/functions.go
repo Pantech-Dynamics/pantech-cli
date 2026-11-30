@@ -307,9 +307,13 @@ func newFunctionsDeleteCmd(a *app) *cobra.Command {
 // parseEnv reads NAME=VALUE pairs into variables.
 func parseEnv(pairs []string, secret bool) ([]api.FunctionEnvVar, error) {
 	out := make([]api.FunctionEnvVar, 0, len(pairs))
-	for _, p := range pairs {
+	for i, p := range pairs {
 		name, value, ok := strings.Cut(p, "=")
 		if !ok || name == "" {
+			if secret {
+				// Never echo what may be a secret value.
+				return nil, fmt.Errorf("number %d must be NAME=VALUE (not shown, as it may hold a secret)", i+1)
+			}
 			return nil, fmt.Errorf("%q must be NAME=VALUE", p)
 		}
 		out = append(out, api.FunctionEnvVar{Name: name, Value: value, Secret: secret})
@@ -1377,7 +1381,7 @@ read it from stdin with --stdin, or from a .env file with --env-file.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pairs := args
 			if fromStdin {
-				if len(args) != 1 || strings.Contains(args[0], "=") {
+				if len(args) != 1 || strings.TrimSpace(args[0]) == "" || strings.Contains(args[0], "=") {
 					return &usageError{errors.New("--stdin takes exactly one NAME, whose value is read from stdin"), cmd}
 				}
 				raw, err := io.ReadAll(io.LimitReader(stdin, 4<<10+1))
@@ -1401,10 +1405,11 @@ read it from stdin with --stdin, or from a .env file with --env-file.`,
 			}
 			byName := map[string]int{}
 			var body []map[string]string
-			for _, p := range pairs {
+			for i, p := range pairs {
 				name, value, ok := strings.Cut(p, "=")
 				if !ok || name == "" {
-					return &usageError{fmt.Errorf("%q must be NAME=VALUE", p), cmd}
+					// Never echo what may be a secret value.
+					return &usageError{fmt.Errorf("secret number %d must be NAME=VALUE (not shown, as it may hold a secret)", i+1), cmd}
 				}
 				if i, ok := byName[name]; ok {
 					body[i]["value"] = value

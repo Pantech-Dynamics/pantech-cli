@@ -9,6 +9,18 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+## v0.15.0 — 2026-11-30
+
+### Added
+
+- `pantech functions secrets list | set | unset`: secrets every function of the organization gets as environment
+  variables, changed without a deploy. `set` takes `NAME=VALUE`, `--env-file` or one `NAME --stdin`; values are
+  never printed, and `unset` asks first (`--yes` to skip).
+- `pantech functions deploy --reuse-code` deploys the serving code again with new settings (no `<path>`);
+  `--keep-secret NAME` keeps a secret from the serving version; `--env-file` reads variables from a `.env` file.
+- `pantech functions get` shows the readable URL (`https://<name>-<project code>.fn.pantechdynamics.com`) and the
+  default URL.
+
 ## v0.14.0 — 2026-11-29
 
 ### Added

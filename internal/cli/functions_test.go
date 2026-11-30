@@ -328,3 +328,111 @@ func TestFunctionsInvokeAsync(t *testing.T) {
 		t.Fatalf("list stdout %q err %v", r.stdout, r.err)
 	}
 }
+
+func TestFunctionsDeployReuseCodeKeepsSecretsAndReadsEnvFile(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("POST /functions/fn_1/deploy", 202, deployBody)
+	dir := t.TempDir()
+	envFile := filepath.Join(dir, ".env")
+	_ = os.WriteFile(envFile, []byte("# settings\nexport MODE=\"live\"\nREGION='af'\n\nMODE_OLD=1\n"), 0o644)
+	r := run(t, srv, "", "functions", "deploy", "fn_1", "--reuse-code", "--runtime", "nodejs22", "--memory", "512",
+		"--env-file", envFile, "--env", "REGION=eu", "--keep-secret", "TOKEN", "--no-wait")
+	if r.err != nil {
+		t.Fatalf("stderr %q err %v", r.stderr, r.err)
+	}
+	body := f.sentJSON("POST", "/functions/fn_1/deploy")
+	if body["reuse_code"] != true || body["source"] != nil || body["memory_mib"] != float64(512) {
+		t.Fatalf("body %v", body)
+	}
+	got := map[string]map[string]any{}
+	for _, e := range body["environment"].([]any) {
+		m := e.(map[string]any)
+		got[m["name"].(string)] = m
+	}
+	if len(got) != 4 || got["MODE"]["value"] != "live" || got["REGION"]["value"] != "eu" || got["MODE_OLD"]["value"] != "1" ||
+		got["TOKEN"]["keep"] != true || got["TOKEN"]["secret"] != true || got["TOKEN"]["value"] != "" {
+		t.Fatalf("environment %v", got)
+	}
+	if len(body["environment"].([]any)) != 4 {
+		t.Fatalf("a variable was sent twice: %v", body["environment"])
+	}
+}
+
+func TestFunctionsDeployReuseCodeRefusesBadInputBeforeCalling(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "index.mjs")
+	_ = os.WriteFile(file, []byte("x"), 0o644)
+	bad := filepath.Join(dir, "bad.env")
+	_ = os.WriteFile(bad, []byte("NOEQUALS\n"), 0o644)
+	for _, args := range [][]string{
+		{"functions", "deploy", "fn_1", file, "--reuse-code", "--runtime", "nodejs22"},
+		{"functions", "deploy", "fn_1", "--runtime", "nodejs22"},
+		{"functions", "deploy", "fn_1", "--reuse-code", "--runtime", "nodejs22", "--keep-secret", "A=b"},
+		{"functions", "deploy", "fn_1", "--reuse-code", "--runtime", "nodejs22", "--env-file", bad},
+		{"functions", "secrets", "set"},
+		{"functions", "secrets", "set", "NOEQUALS"},
+		{"functions", "secrets", "set", "A=1", "B", "--stdin"},
+	} {
+		if r := run(t, srv, "", args...); r.err == nil {
+			t.Errorf("%v: accepted", args)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("%d calls reached the API", len(f.calls))
+	}
+}
+
+func TestFunctionsSecrets(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	list := `{"data":[{"name":"STRIPE_KEY","digest":"0123456789abcdef","updated_at":"2026-11-30T09:00:00Z"}]}`
+	f.on("GET /function-secrets", 200, list).on("PUT /function-secrets", 200, list).on("PUT /function-secrets", 200, list)
+	f.on("DELETE /function-secrets/STRIPE_KEY", 204, "")
+	r := run(t, srv, "", "functions", "secrets", "list")
+	if r.err != nil || !strings.Contains(r.stdout, "STRIPE_KEY") || !strings.Contains(r.stdout, "0123456789ab") {
+		t.Fatalf("list stdout %q err %v", r.stdout, r.err)
+	}
+	dir := t.TempDir()
+	envFile := filepath.Join(dir, ".env")
+	_ = os.WriteFile(envFile, []byte("STRIPE_KEY=from_file\nSENTRY_DSN=https://x\n"), 0o644)
+	r = run(t, srv, "", "functions", "secrets", "set", "--env-file", envFile, "STRIPE_KEY=sk_live_1")
+	if r.err != nil {
+		t.Fatalf("set: %q %v", r.stderr, r.err)
+	}
+	if strings.Contains(r.stdout+r.stderr, "sk_live_1") {
+		t.Fatal("a secret was printed")
+	}
+	sent := f.sentJSON("PUT", "/function-secrets")["secrets"].([]any)
+	if len(sent) != 2 || sent[0].(map[string]any)["name"] != "STRIPE_KEY" || sent[0].(map[string]any)["value"] != "sk_live_1" {
+		t.Fatalf("set sent %v", sent)
+	}
+	r = run(t, srv, "s3cret-from-stdin\n", "functions", "secrets", "set", "DB_PASSWORD", "--stdin")
+	if r.err != nil {
+		t.Fatalf("set --stdin: %q %v", r.stderr, r.err)
+	}
+	puts := f.sent("PUT", "/function-secrets")
+	var last map[string]any
+	_ = json.Unmarshal(puts[len(puts)-1].Body, &last)
+	one := last["secrets"].([]any)[0].(map[string]any)
+	if one["name"] != "DB_PASSWORD" || one["value"] != "s3cret-from-stdin" {
+		t.Fatalf("stdin secret sent as %v", one)
+	}
+	if r := run(t, srv, "", "functions", "secrets", "unset", "STRIPE_KEY"); r.err == nil {
+		t.Fatal("unset ran without --yes and no terminal")
+	}
+	if r := run(t, srv, "", "functions", "secrets", "unset", "STRIPE_KEY", "--yes"); r.err != nil {
+		t.Fatalf("unset --yes: %v", r.err)
+	}
+	if n := len(f.sent("DELETE", "/function-secrets/STRIPE_KEY")); n != 1 {
+		t.Fatalf("%d deletes", n)
+	}
+}
+
+func TestFunctionsGetShowsTheDefaultURL(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("GET /functions/fn_1", 200, strings.Replace(functionBody, `"auth"`, `"default_url":"https://abcd1234.fn.pantechdynamics.com","auth"`, 1))
+	r := run(t, srv, "", "functions", "get", "fn_1")
+	if r.err != nil || !strings.Contains(r.stdout+r.stderr, "abcd1234.fn.pantechdynamics.com") {
+		t.Fatalf("stdout %q err %v", r.stdout, r.err)
+	}
+}

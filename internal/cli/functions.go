@@ -36,22 +36,25 @@ func newFunctionsCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "functions",
 		Aliases: []string{"function", "fn"},
-		Short:   "Serverless functions: create, deploy, invoke, logs, versions, keys, schedules",
+		Short:   "Serverless functions: create, deploy, invoke, logs, versions, keys, schedules, secrets",
 		Long: `Serverless functions run your code on each request to its own HTTPS URL, on a
 schedule, or when you invoke them, and stop when idle.
 
   1. pantech functions create hello --public
   2. pantech functions deploy hello ./hello --runtime nodejs24
-  3. curl https://<slug>.fn.pantechdynamics.com/
+  3. curl https://hello-<project code>.fn.pantechdynamics.com/
 
 deploy takes one file, a folder (zipped for you; package.json or
 requirements.txt dependencies install at build) or a .zip. Functions are named
-by id (fn_…) or by name.`,
+by id (fn_…) or by name.
+
+Secrets every function gets, changed without a deploy:
+  pantech functions secrets set STRIPE_KEY=sk_live_...`,
 	}
 	cmd.AddCommand(newFunctionsListCmd(a), newFunctionsGetCmd(a), newFunctionsCreateCmd(a), newFunctionsUpdateCmd(a),
 		newFunctionsDeleteCmd(a), newFunctionsDeployCmd(a), newFunctionsVersionsCmd(a), newFunctionsRollbackCmd(a),
 		newFunctionsInvokeCmd(a), newFunctionsAsyncCmd(a), newFunctionsLogsCmd(a), newFunctionsMetricsCmd(a), newFunctionsKeysCmd(a),
-		newFunctionsSchedulesCmd(a))
+		newFunctionsSchedulesCmd(a), newFunctionsSecretsCmd(a))
 	return cmd
 }
 
@@ -64,6 +67,10 @@ func functionError(err error) error {
 		return fmt.Errorf("%w\nSee: pantech functions list", err)
 	case api.IsCode(err, "FUNCTION_NOT_SERVING"):
 		return fmt.Errorf("%w\nDeploy code first: pantech functions deploy <function> <path> --runtime nodejs24", err)
+	case api.IsCode(err, "FUNCTION_NOTHING_TO_REUSE"):
+		return fmt.Errorf("%w\nDeploy code first: pantech functions deploy <function> <path> --runtime nodejs24", err)
+	case api.IsCode(err, "FUNCTION_SECRETS_LIMIT_REACHED"):
+		return fmt.Errorf("%w\nRemove one first: pantech functions secrets unset <NAME>", err)
 	case api.IsCode(err, "FUNCTION_LIMIT_REACHED"):
 		return fmt.Errorf("%w\nDelete one first: pantech functions delete <function>", err)
 	case api.IsCode(err, "ACCOUNT_NOT_ACTIVE"), api.IsCode(err, "ACCOUNT_SUSPENDED"):
@@ -91,11 +98,20 @@ func functionDetail(f *api.Function) output.Detail {
 		Title:    f.Name,
 		Subtitle: f.ID,
 		Sections: [][]output.Pair{
-			{{"URL", f.URL}, {"Access", access}, {"Zone", f.ZoneID}},
+			urlPairs(f, access),
 			{{"Serving", serving}, {"Latest version", strconv.Itoa(f.LatestVersion)}, {"Concurrency", strconv.Itoa(f.MaxConcurrency)}},
 		},
 		Next: [][2]string{{"Deploy", "pantech functions deploy " + f.Name + " <path> --runtime nodejs24"}, {"Call", "curl " + f.URL}},
 	}
+}
+
+// urlPairs is the URL, the default URL when it differs, access and zone.
+func urlPairs(f *api.Function, access string) []output.Pair {
+	pairs := []output.Pair{{"URL", f.URL}}
+	if f.DefaultURL != "" && f.DefaultURL != f.URL {
+		pairs = append(pairs, output.Pair{"Default URL", f.DefaultURL})
+	}
+	return append(pairs, output.Pair{"Access", access}, output.Pair{"Zone", f.ZoneID})
 }
 
 func (a *app) printFunction(f *api.Function, raw []byte) {
@@ -301,6 +317,35 @@ func parseEnv(pairs []string, secret bool) ([]api.FunctionEnvVar, error) {
 	return out, nil
 }
 
+// readEnvFile reads a .env file: NAME=VALUE lines, with blank lines and
+// # comments skipped, an optional "export " prefix, and a value in matching
+// single or double quotes taken as it is inside them.
+func readEnvFile(path string) ([]string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var pairs []string
+	for i, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "export ")
+		name, value, ok := strings.Cut(line, "=")
+		name = strings.TrimSpace(name)
+		if !ok || name == "" {
+			return nil, fmt.Errorf("%s line %d must be NAME=VALUE", path, i+1)
+		}
+		value = strings.TrimSpace(value)
+		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+			value = value[1 : len(value)-1]
+		}
+		pairs = append(pairs, name+"="+value)
+	}
+	return pairs, nil
+}
+
 // skipInZip are folders a build makes or a repository keeps: never uploaded.
 var skipInZip = map[string]bool{".git": true, "node_modules": true, "__pycache__": true, ".venv": true, "venv": true, ".DS_Store": true}
 
@@ -350,10 +395,11 @@ func zipFolder(dir string) ([]byte, error) {
 func newFunctionsDeployCmd(a *app) *cobra.Command {
 	var runtime, handler string
 	var memory, timeout int
-	var envs, secrets []string
-	var noWait bool
+	var envs, secrets, keep []string
+	var envFile string
+	var noWait, reuse bool
 	cmd := &cobra.Command{
-		Use:   "deploy <function> <file, folder or .zip>",
+		Use:   "deploy <function> [file, folder or .zip]",
 		Short: "Deploy code as a new version, and wait for it to serve",
 		Long: `Deploy a new version. <path> is one source file (up to 256 KiB), a folder
 (zipped for you, leaving out .git, node_modules, __pycache__ and virtualenvs)
@@ -365,18 +411,37 @@ Runtimes: nodejs22, nodejs24, python3.12, python3.13, python3.14, bun1.3
 (TypeScript and JavaScript), go1.25, ruby3.3 and php8.4. The version serving
 keeps serving until the new one is ready, and if its build fails.
 
-Every deploy carries its whole environment: pass each variable again.
---secret values are stored encrypted and never shown again.`,
+Every deploy carries its whole environment: pass each variable again, or
+keep a secret from the serving version with --keep-secret NAME. --secret
+values are stored encrypted and never shown again. Secrets every function
+shares belong in "pantech functions secrets", which needs no deploy.
+
+--reuse-code deploys the serving version's code again with new settings
+(variables, memory, timeout, handler): leave out <path>.`,
 		Example: `  pantech functions deploy hello index.mjs --runtime nodejs24
   pantech functions deploy api ./api --runtime python3.14 --handler app.handler --memory 512
   pantech functions deploy hooks hooks.zip --runtime nodejs22 --env API_URL=https://x.example --secret TOKEN="$TOKEN"
   pantech functions deploy edge ./edge --runtime bun1.3            # index.ts
   pantech functions deploy worker ./worker --runtime go1.25        # func Handler in package main
-  pantech functions deploy site ./site --runtime php8.4 --handler index.handler`,
-		Args: cobra.ExactArgs(2),
+  pantech functions deploy site ./site --runtime php8.4 --handler index.handler
+  pantech functions deploy api --reuse-code --runtime python3.14 --env-file .env --keep-secret DB_PASSWORD --memory 1024`,
+		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !slices.Contains(functionRuntimes, runtime) {
 				return &usageError{fmt.Errorf("--runtime must be one of %s", strings.Join(functionRuntimes, ", ")), cmd}
+			}
+			switch {
+			case reuse && len(args) == 2:
+				return &usageError{errors.New("leave out <path> with --reuse-code: the serving version's code is deployed again"), cmd}
+			case !reuse && len(args) == 1:
+				return &usageError{errors.New("give the code to deploy (a file, folder or .zip), or pass --reuse-code to change only settings"), cmd}
+			}
+			if envFile != "" {
+				fromFile, err := readEnvFile(envFile)
+				if err != nil {
+					return &usageError{fmt.Errorf("--env-file: %w", err), cmd}
+				}
+				envs = append(fromFile, envs...)
 			}
 			env, err := parseEnv(envs, false)
 			if err != nil {
@@ -387,6 +452,25 @@ Every deploy carries its whole environment: pass each variable again.
 				return &usageError{fmt.Errorf("--secret %w", err), cmd}
 			}
 			env = append(env, sec...)
+			for _, name := range keep {
+				if name == "" || strings.Contains(name, "=") {
+					return &usageError{fmt.Errorf("--keep-secret takes a NAME only, not %q", name), cmd}
+				}
+				env = append(env, api.FunctionEnvVar{Name: name, Secret: true, Keep: true})
+			}
+			// A later variable of the same name replaces an earlier one, so a
+			// flag wins over the file.
+			seen := map[string]int{}
+			deduped := env[:0]
+			for _, e := range env {
+				if i, ok := seen[e.Name]; ok {
+					deduped[i] = e
+					continue
+				}
+				seen[e.Name] = len(deduped)
+				deduped = append(deduped, e)
+			}
+			env = deduped
 			spec := map[string]any{"runtime": runtime}
 			if handler != "" {
 				spec["handler"] = handler
@@ -400,8 +484,11 @@ Every deploy carries its whole environment: pass each variable again.
 			if len(env) > 0 {
 				spec["environment"] = env
 			}
-			req, err := deployRequest(args[1], spec)
-			if err != nil {
+			var req api.Request
+			if reuse {
+				spec["reuse_code"] = true
+				req = api.Request{Body: spec}
+			} else if req, err = deployRequest(args[1], spec); err != nil {
 				return &usageError{err, cmd}
 			}
 			c, err := a.client()
@@ -417,7 +504,8 @@ Every deploy carries its whole environment: pass each variable again.
 			res, err := c.Do(ctx(cmd), req, &d)
 			if err != nil {
 				return functionError(api.AsFlags(err, map[string]string{"runtime": "--runtime", "handler": "--handler",
-					"memory_mib": "--memory", "timeout_seconds": "--timeout", "environment": "--env/--secret", "source": "<path>", "code": "<path>"}))
+					"memory_mib": "--memory", "timeout_seconds": "--timeout", "environment": "--env/--secret/--keep-secret", "source": "<path>", "code": "<path>",
+					"reuse_code": "--reuse-code"}))
 			}
 			if noWait {
 				if a.out.JSON {
@@ -440,6 +528,9 @@ Every deploy carries its whole environment: pass each variable again.
 	f.IntVar(&timeout, "timeout", 0, "seconds one request may run, 1 to 900 (default 30)")
 	f.StringArrayVar(&envs, "env", nil, "an environment variable, NAME=VALUE; repeat for more")
 	f.StringArrayVar(&secrets, "secret", nil, "a secret variable, NAME=VALUE, stored encrypted and never shown again; repeat for more")
+	f.StringArrayVar(&keep, "keep-secret", nil, "keep this secret variable's value from the serving version, NAME; repeat for more")
+	f.StringVar(&envFile, "env-file", "", "read environment variables from a .env file (NAME=VALUE lines); --env wins over it")
+	f.BoolVar(&reuse, "reuse-code", false, "deploy the serving version's code again with these settings; leave out <path>")
 	f.BoolVar(&noWait, "no-wait", false, "return once the build starts")
 	_ = cmd.MarkFlagRequired("runtime")
 	return cmd
@@ -1232,5 +1323,137 @@ default). Runs arrive at least once, each with a stable event_id.`,
 		},
 	}
 	cmd.AddCommand(list, create, setState("pause", "paused", "Pause a schedule"), setState("resume", "active", "Resume a paused schedule"), del)
+	return cmd
+}
+
+func newFunctionsSecretsCmd(a *app) *cobra.Command {
+	cmd := &cobra.Command{
+		Use: "secrets", Aliases: []string{"secret"}, Short: "Secrets every function gets as environment variables: list, set, unset",
+		Long: `Secrets every function of the organization gets as environment variables,
+changed without a deploy: running copies restart with the new values within
+about a minute. A function's own variable of the same name wins. Values are
+stored encrypted and never shown again; list shows names and when they
+changed. At most 100 secrets, 4 KiB each and 32 KiB in all.`,
+	}
+	list := &cobra.Command{
+		Use: "list", Aliases: []string{"ls"}, Short: "List secrets by name (never their values)", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			secrets, raw, err := listItems[api.FunctionSecret](cmd, c, "/function-secrets", nil)
+			if err != nil {
+				return functionError(err)
+			}
+			if printList(a, secrets, raw, func(s api.FunctionSecret) string { return s.Name }, "No secrets yet.", "pantech functions secrets set NAME=VALUE") {
+				return nil
+			}
+			rows := make([][]string, len(secrets))
+			for i, s := range secrets {
+				digest := s.Digest
+				if len(digest) > 12 {
+					digest = digest[:12]
+				}
+				changed := s.UpdatedAt
+				rows[i] = []string{s.Name, a.out.Dim(digest), output.Ago(&changed)}
+			}
+			a.out.Table([]string{"name", "digest", "changed"}, rows)
+			return nil
+		},
+	}
+	var envFile string
+	var fromStdin bool
+	set := &cobra.Command{
+		Use:   "set [NAME=VALUE ...]",
+		Short: "Add or replace secrets; every function gets them within about a minute",
+		Long: `Add or replace secrets, all or none; secrets not named stay as they are.
+Names are letters, digits and underscores, not starting with a digit or
+PANTECH_ (the built-in variables). To keep a value out of your shell history,
+read it from stdin with --stdin, or from a .env file with --env-file.`,
+		Example: `  pantech functions secrets set STRIPE_KEY=sk_live_... SENTRY_DSN=https://...
+  pantech functions secrets set --env-file .env.production
+  printf %s "$DB_PASSWORD" | pantech functions secrets set DB_PASSWORD --stdin`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			pairs := args
+			if fromStdin {
+				if len(args) != 1 || strings.Contains(args[0], "=") {
+					return &usageError{errors.New("--stdin takes exactly one NAME, whose value is read from stdin"), cmd}
+				}
+				raw, err := io.ReadAll(io.LimitReader(stdin, 4<<10+1))
+				if err != nil {
+					return err
+				}
+				if len(raw) > 4<<10 {
+					return &usageError{errors.New("a secret may be at most 4 KiB"), cmd}
+				}
+				pairs = []string{args[0] + "=" + strings.TrimRight(string(raw), "\r\n")}
+			}
+			if envFile != "" {
+				fromFile, err := readEnvFile(envFile)
+				if err != nil {
+					return &usageError{fmt.Errorf("--env-file: %w", err), cmd}
+				}
+				pairs = append(fromFile, pairs...)
+			}
+			if len(pairs) == 0 {
+				return &usageError{errors.New("name at least one secret: NAME=VALUE, --env-file or NAME --stdin"), cmd}
+			}
+			byName := map[string]int{}
+			var body []map[string]string
+			for _, p := range pairs {
+				name, value, ok := strings.Cut(p, "=")
+				if !ok || name == "" {
+					return &usageError{fmt.Errorf("%q must be NAME=VALUE", p), cmd}
+				}
+				if i, ok := byName[name]; ok {
+					body[i]["value"] = value
+					continue
+				}
+				byName[name] = len(body)
+				body = append(body, map[string]string{"name": name, "value": value})
+			}
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodPut, Path: "/function-secrets", Body: map[string]any{"secrets": body}}, nil)
+			if err != nil {
+				return functionError(api.AsFlags(err, map[string]string{"secrets": "NAME=VALUE"}))
+			}
+			switch {
+			case a.out.JSON:
+				a.out.RawJSON(res.Body)
+			case !a.out.Quiet:
+				a.out.Success("Set %d secret(s). Functions get them within about a minute.", len(body))
+			}
+			return nil
+		},
+	}
+	set.Flags().StringVar(&envFile, "env-file", "", "read NAME=VALUE lines from a .env file")
+	set.Flags().BoolVar(&fromStdin, "stdin", false, "read the value of the one NAME given from stdin")
+	unset := &cobra.Command{
+		Use: "unset <NAME>", Aliases: []string{"rm", "delete"}, Short: "Remove a secret; functions stop getting it within about a minute", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			if err := a.confirm(fmt.Sprintf("Remove secret %s? Every function stops getting it within about a minute.", args[0])); err != nil {
+				return err
+			}
+			if _, err := c.Do(ctx(cmd), api.Request{Method: http.MethodDelete, Path: "/function-secrets/" + url.PathEscape(args[0])}, nil); err != nil {
+				if api.IsCode(err, "FUNCTION_SECRET_NOT_FOUND") {
+					return fmt.Errorf("%w\nSee: pantech functions secrets list", err)
+				}
+				return functionError(err)
+			}
+			if !a.out.JSON && !a.out.Quiet {
+				a.out.Success("Removed %s.", args[0])
+			}
+			return nil
+		},
+	}
+	cmd.AddCommand(list, set, unset)
 	return cmd
 }

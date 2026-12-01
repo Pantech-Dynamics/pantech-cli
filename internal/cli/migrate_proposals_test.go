@@ -149,6 +149,8 @@ func TestMigrateShowsRiskReviewAndListPrice(t *testing.T) {
 	f, srv := newFakeAPI(t)
 	held := strings.Replace(migrationBody, `"created_at":"2026-10-20T10:00:00Z","updated_at":"2026-10-20T10:00:00Z"}`,
 		`"created_at":"2026-10-20T10:00:00Z","updated_at":"2026-10-20T10:00:00Z","risk_level":"review","risk_reasons":[{"code":"gpu_instances","message":"The plan includes GPU or accelerator servers.","count":1}],"review_status":"pending"}`, 1)
+	// A cloud whose bill can't be read: the figure for it is the servers at public prices.
+	held = strings.Replace(held, `"source_known":true,"source_monthly_minor":123456`, `"source_known":false,"source_monthly_minor":null`, 1)
 	held = strings.Replace(held, `"source_scope":"whole_account"}`, `"source_scope":"whole_account","source_list_priced":true,"source_list_monthly_minor":30368,"source_list_servers":2,"source_list_unpriced":0}`, 1)
 	if held == migrationBody {
 		t.Fatal("fixture not changed")
@@ -161,7 +163,7 @@ func TestMigrateShowsRiskReviewAndListPrice(t *testing.T) {
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
-	for _, want := range []string{"Risk", "review", "The plan includes GPU or accelerator servers. (gpu_instances)", "pending: Pantech reviews the plan", "At list price", "USD 303.68", "2 servers at the source's public on-demand prices"} {
+	for _, want := range []string{"Risk", "review", "The plan includes GPU or accelerator servers. (gpu_instances)", "pending: Pantech reviews the plan", "Now on your cloud", "about USD 303.68", "a month for 2 servers at public on-demand prices", "Same size on Pantech"} {
 		if !strings.Contains(r.stdout, want) {
 			t.Fatalf("stdout lacks %q:\n%s", want, r.stdout)
 		}
@@ -179,7 +181,7 @@ func TestMigrateShowsRiskReviewAndListPrice(t *testing.T) {
 	f.routes["GET /migrations/mig_1"] = []reply{{200, migrationBody}}
 	f.served = map[string]int{}
 	r = run(t, srv, "", "migrate", "show", "mig_1")
-	if r.err != nil || strings.Contains(r.stdout, "Review") || strings.Contains(r.stdout, "At list price") {
+	if r.err != nil || strings.Contains(r.stdout, "Review") || strings.Contains(r.stdout, "public on-demand prices") {
 		t.Fatalf("stdout %q, err %v", r.stdout, r.err)
 	}
 }

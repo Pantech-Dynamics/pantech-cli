@@ -276,7 +276,7 @@ pantech migrate connect --name "Production AWS"      # saves ./pantech-migrate-<
 pantech migrate set-role ccn_… --role-arn arn:aws:iam::123456789012:role/… --wait
 pantech migrate scan ccn_… --wait                     # what it runs and what it costs
 pantech migrate plan csn_… --name "Move to Pantech" [--region <region>]
-pantech migrate show mig_…                            # every item, its flags, the price comparison
+pantech migrate show mig_…                            # every item, its flags, the cost estimate
 pantech migrate item mig_… --key <key> --exclude      # or --include, --plan, --storage-gb, --cidr, --role, --email
 pantech migrate terraform mig_… [--out DIR] [--force] # main.tf and variables.tf
 ```
@@ -305,10 +305,11 @@ cloud's own monitoring (nothing enters the server), and the source cloud's own
 security findings on the scanned servers where it has them; a warning says
 when either could not be read.
 
-`plan` maps every item to its Pantech equivalent with a price comparison:
-Pantech's monthly price for the planned servers, disks and networks next to the
-account's average monthly bill, and the planned servers at the source's public
-on-demand list prices (useful where the bill cannot be read). Pantech reviews
+`plan` maps every item to its Pantech equivalent with a cost estimate of two
+figures: **Now on** your current cloud (the account's average monthly bill when
+Pantech can read it, otherwise the planned servers at that cloud's public
+on-demand prices) and **Same size on Pantech** (the planned servers, disks and
+networks). There is no savings line and no other cloud. Pantech reviews
 the scanned resources of every plan automatically: `show` and `plans` print its
 risk level (`safe`, `review` or `high`), what asked for a review, and the
 review status. A `review` or `high` plan waits for a short review by Pantech

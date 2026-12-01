@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Pantech-Dynamics/pantech-cli/internal/api"
+	"github.com/Pantech-Dynamics/pantech-cli/internal/output"
 )
 
 const (
@@ -210,6 +212,7 @@ func TestMigratePlanAndShow(t *testing.T) {
 	f, srv := newFakeAPI(t)
 	f.on("POST /migrations", 201, migrationBody)
 	f.on("GET /migrations/mig_1", 200, migrationBody)
+	f.on("GET /cloud-connections/ccn_1", 200, connOK)
 
 	r := run(t, srv, "", "migrate", "plan", "csn_1", "--name", "Move to Pantech", "--region", "ng-lagos-1")
 	if r.err != nil {
@@ -219,9 +222,15 @@ func TestMigratePlanAndShow(t *testing.T) {
 	if got := f.sentJSON("POST", "/migrations"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("body = %v, want %v", got, want)
 	}
-	for _, want := range []string{"USD 450.00", "USD 1,234.56", "USD 784.56 less a month", "databases", "1 network, 2 servers"} {
+	for _, want := range []string{"Now on AWS", "USD 1,234.56", "your bill, average of", "Same size on Pantech", "USD 450.00", "databases", "1 network, 2 servers"} {
 		if !strings.Contains(r.stdout, want) {
 			t.Fatalf("stdout lacks %q:\n%s", want, r.stdout)
+		}
+	}
+	// Two figures only: no difference or savings line.
+	for _, unwanted := range []string{"Difference", "less a month", "more a month", "784.56"} {
+		if strings.Contains(r.stdout, unwanted) {
+			t.Fatalf("stdout has %q:\n%s", unwanted, r.stdout)
 		}
 	}
 	if !strings.Contains(r.stderr, "Planned mig_1: 3 to move, 1 excluded, 1 unsupported") {
@@ -664,5 +673,56 @@ func TestMigrateOutputStripsControlCharacters(t *testing.T) {
 	r = run(t, srv, "", "migrate", "show", "mig_1", "--json")
 	if r.err != nil || !strings.Contains(r.stdout, `\u001b[2J`) {
 		t.Fatalf("stdout %q, err %v", r.stdout, r.err)
+	}
+}
+
+func TestEstimatePairsTwoFigures(t *testing.T) {
+	out := &output.Printer{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}}
+	i64 := func(v int64) *int64 { return &v }
+	usd := "USD"
+	text := func(pairs []output.Pair) string {
+		var b strings.Builder
+		for _, p := range pairs {
+			b.WriteString(p[0] + ": " + p[1] + "\n")
+		}
+		return b.String()
+	}
+	cases := []struct {
+		name      string
+		e         api.MigrationEstimate
+		cloud     string
+		want, not []string
+	}{
+		{
+			name:  "the bill wins over public prices",
+			e:     api.MigrationEstimate{Currency: "USD", PantechPriced: true, PantechMonthlyMinor: i64(45000), SourceKnown: true, SourceMonthlyMinor: i64(123456), SourceCurrency: &usd, SourceMonths: 3, SourceListPriced: true, SourceListMonthlyMinor: i64(30368), SourceListServers: 2},
+			cloud: "Azure",
+			want:  []string{"Now on Azure: USD 1,234.56 a month (your bill, average of 3 months)", "Same size on Pantech: USD 450.00 a month"},
+			not:   []string{"303.68", "Difference", "less", "more"},
+		},
+		{
+			name:  "no bill: public on-demand prices",
+			e:     api.MigrationEstimate{Currency: "USD", PantechPriced: true, PantechMonthlyMinor: i64(45000), SourceListPriced: true, SourceListMonthlyMinor: i64(30368), SourceListServers: 2},
+			cloud: "Google Cloud",
+			want:  []string{"Now on Google Cloud: about USD 303.68 a month for 2 servers at public on-demand prices", "Same size on Pantech: USD 450.00"},
+		},
+		{
+			name: "no bill, a server unpriced, Pantech not fully priced",
+			e:    api.MigrationEstimate{Currency: "USD", SourceListServers: 3, SourceListUnpriced: 1},
+			want: []string{"Now on your cloud: unknown: 1 server of 3 with no public price", "Same size on Pantech: could not price all of it"},
+		},
+	}
+	for _, c := range cases {
+		got := text(estimatePairs(out, &c.e, c.cloud))
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: lacks %q:\n%s", c.name, w, got)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(got, w) {
+				t.Errorf("%s: has %q:\n%s", c.name, w, got)
+			}
+		}
 	}
 }

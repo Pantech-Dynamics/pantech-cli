@@ -20,13 +20,15 @@ release workflow refuses a tag that has no section here.
 - `pantech migrate proposals create | list | get | apply`: ask the AI planner which items of a plan to move, onto
   which plans, in which waves, and which to leave behind; `create` waits for the proposal (`--no-wait` to return
   its id), and `apply` writes its choices to the plan.
-- `pantech migrate show` and `plans` show the plan's risk level, what asked for a review, and its review status;
-  `show` also shows the planned servers at the source's public on-demand list prices.
+- `pantech migrate show` and `plans` show the plan's risk level, what asked for a review, and its review status.
 - `pantech migrate scan-show --inventory` shows each server's CPU and network use over the last 14 days, and the
   scan shows the source cloud's own security findings; their warnings say why when either could not be read.
 
 ### Changed
 
+- A plan's estimate (`pantech migrate plan`, `show` and `item`) shows two figures: **Now on** the source cloud (its
+  bill when Pantech can read it, otherwise "about USD X a month for N servers" at that cloud's public on-demand prices)
+  and **Same size on Pantech**. The **Difference** line (less or more a month on Pantech) is gone.
 - A move refused because Pantech is reviewing its plan (`MIGRATION_REVIEW_REQUIRED`) or did not approve it
   (`MIGRATION_REVIEW_REJECTED`), a proposal held for review (`MIGRATION_PROPOSAL_HELD`) and an unavailable planner
   (`MIGRATE_PLANNER_UNAVAILABLE`) now say what that means and what to run next.

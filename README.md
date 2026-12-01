@@ -48,7 +48,7 @@ so it stops working everywhere. `--keep-key` only forgets it. A key in
 
 ```
 pantech auth login | logout | status
-pantech vm list | get | create | start | stop | reboot | delete | ssh | change-ssh-key    (alias: instances)
+pantech vm list | get | create | start | stop | reboot | delete | ssh | change-ssh-key | access    (alias: instances)
 pantech vm private-network attach | detach
 pantech vm dynamic-ip get | set | rotate | off
 pantech vm orders list | get
@@ -68,6 +68,7 @@ pantech webhooks deliveries list | get | redeliver
 pantech migrate providers | connect | connections | connection | set-role | set-federation | retry | rename-connection | disconnect   (alias: mig)
 pantech migrate agent enroll | revoke
 pantech migrate scan | scans | scan-show | plan | plans | show | item | rename | delete | terraform | invite
+pantech migrate proposals create | list | get | apply
 pantech migrate buckets access | list | show | start | resync | cancel
 pantech migrate servers list | show | start | template | sync | cutover | cancel
 pantech migrate databases list | show | start | check | cutover | cancel | revoke-access   (alias: dbs)
@@ -96,6 +97,7 @@ pantech iam actions | members [--q] | settings [get | set] | access <member> | s
 pantech iam teams list | create | get | update | delete | members <team> [add | remove <member>]
 pantech iam policies list | create | get | update | delete | attachments | attach | detach
 pantech certificates list | request | import | get | update | verify | reimport | export | revoke | delete   (alias: certs)
+pantech billing focus --month YYYY-MM [--format csv|json] [--output FILE]
 pantech plans | images | regions
 pantech operations get | wait
 pantech upgrade [version] [--check]                       (alias: update)
@@ -237,6 +239,24 @@ the flags given (`--event` replaces the whole list; `--enable` / `--disable`).
 (`--limit`, `--cursor`, or `--all`), `deliveries get` shows the exact payload
 sent, and `deliveries redeliver` sends one again with the same event id.
 
+### Instance access
+
+`pantech vm access <vm>` (or `pantech instances access <id>`) lists the
+addresses that connected to a VM's SSH (22) and RDP (3389) ports over the last
+seven days, one row per address and port, the most frequent first, with each
+address's country and network when known. It is recorded from connection
+metadata on the host (addresses, ports and counts), never what a connection
+carried.
+
+### Billing export
+
+`pantech billing focus --month 2026-11` writes your organization's billed
+charges for a calendar month as [FinOps FOCUS 1.2](https://focus.finops.org)
+rows, ready for any FOCUS-aware cost tool: CSV by default, or `--format json`
+(or `--json`). It goes to stdout, or to `--output FILE` (never overwritten
+without `--force`). Amounts are exactly what was billed, in your billing
+currency; the current month holds what has been billed so far.
+
 ### Migrating from another cloud
 
 `pantech migrate` reads an account in another cloud and plans its move to
@@ -279,15 +299,47 @@ the account's monthly bill. Reading spend costs USD 0.01 on your AWS bill, so
 `scans <connection>` lists them, and `scan-show <scan> [--inventory] [--wait]`
 shows one, with every item it found.
 
+`scan-show --inventory` also shows each server's CPU (average and 95th
+percentile) and network use over the last 14 days, read from the source
+cloud's own monitoring (nothing enters the server), and the source cloud's own
+security findings on the scanned servers where it has them; a warning says
+when either could not be read.
+
 `plan` maps every item to its Pantech equivalent with a price comparison:
 Pantech's monthly price for the planned servers, disks and networks next to the
-account's average monthly bill. `show` lists the items grouped by kind, with
+account's average monthly bill, and the planned servers at the source's public
+on-demand list prices (useful where the bill cannot be read). Pantech reviews
+the scanned resources of every plan automatically: `show` and `plans` print its
+risk level (`safe`, `review` or `high`), what asked for a review, and the
+review status. A `review` or `high` plan waits for a short review by Pantech
+before anything moves from it (the plan's creator is emailed the decision);
+until then a move is refused with `MIGRATION_REVIEW_REQUIRED`, and after a
+rejection with `MIGRATION_REVIEW_REJECTED`. Planning, editing and exporting
+work meanwhile. `show` lists the items grouped by kind, with
 their status (`planned`, `excluded` or `unsupported`) and flags (`!` marks one
 that makes the item unsupported); use an item's key with `item` to change it.
 `plans` lists them, `rename --name` renames one, and `delete` asks first.
 `terraform` writes the files to `./pantech-migrate-<id>/` and never overwrites
 one without `--force` (nor writes through a symbolic link, even with it); every
 file is checked before any is written, and each is written whole or not at all. A connection check or scan that fails exits with 5.
+
+The AI planner proposes, item by item, which servers, databases and volumes
+to move, onto which Pantech plan, in which wave, and which to leave behind,
+with a safety summary, risks, questions to answer and the monthly saving at
+list and plan prices. It reads only sizes, instance types, regions, prices and
+Pantech's safety verdict, and a proposal changes nothing until you apply it:
+
+```sh
+pantech migrate proposals create mig_…       # waits for it (at most about 90 seconds); --no-wait returns its id
+pantech migrate proposals list mig_…
+pantech migrate proposals get mig_… mpr_… [--wait]
+pantech migrate proposals apply mig_… mpr_…  # sets each moved item's plan, excludes what it leaves behind
+```
+
+A proposal ends `proposed`, `held` (the plan needs Pantech's review first, so
+it cannot be applied: `MIGRATION_PROPOSAL_HELD`) or `failed` (exit 5). Where
+the planner is not available (`MIGRATE_PLANNER_UNAVAILABLE`), plan by hand with
+`show` and `item`.
 
 Other clouds connect the same way, with `--provider`:
 
@@ -603,7 +655,7 @@ installed, and which apps already have Pantech.
 | 2 | The command was used wrongly |
 | 3 | Not signed in, or the key was refused or lacks the scope |
 | 4 | Not found |
-| 5 | An operation, order (including a domain order), connection check, scan, DNS record change, certificate request or dynamic IP setup finished, but failed |
+| 5 | An operation, order (including a domain order), connection check, scan, migration proposal, DNS record change, certificate request or dynamic IP setup finished, but failed |
 | 130 | Interrupted |
 
 ## Development

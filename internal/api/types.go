@@ -648,3 +648,24 @@ type SnapshotSchedule struct {
 	Enabled        bool    `json:"enabled"`
 	NextRunAt      *string `json:"next_run_at"`
 }
+
+// InstanceAccess is who connected to an instance's SSH (22) and RDP (3389)
+// ports over the last WindowDays, one row per source address and port, the
+// most frequent first. Available is false where these records are not
+// collected; Country and Network are nil until location data is available.
+type InstanceAccess struct {
+	WindowDays int     `json:"window_days"`
+	Available  bool    `json:"available"`
+	Since      *string `json:"since"`
+	Until      *string `json:"until"`
+	Sources    []struct {
+		IP        string  `json:"ip"`
+		Port      int     `json:"port"`
+		Service   string  `json:"service"`
+		Count     int     `json:"count"`
+		FirstSeen string  `json:"first_seen"`
+		LastSeen  string  `json:"last_seen"`
+		Country   *string `json:"country"`
+		Network   *string `json:"network"`
+	} `json:"sources"`
+}

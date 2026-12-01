@@ -37,6 +37,7 @@ func newVMCmd(a *app) *cobra.Command {
 		newVMChangeSSHKeyCmd(a),
 		newVMPrivateNetworkCmd(a),
 		newVMDynamicIPCmd(a),
+		newVMAccessCmd(a),
 		newOrdersCmd(a, "/instance-orders", "VM"),
 	)
 	return cmd

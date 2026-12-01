@@ -381,10 +381,27 @@ func (a *app) actOn(cmd *cobra.Command, path string, body any, out any, show fun
 	}
 	res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodPost, Path: path, Body: body}, out)
 	if err != nil {
-		return err
+		return reviewError(err, movePlanID(path, body))
 	}
 	show(res.Body)
 	return nil
+}
+
+// movePlanID is the plan a move names: in its path (/migrations/mig_…/…),
+// or as migration_id in its body. "" when it names none.
+func movePlanID(path string, body any) string {
+	if rest, ok := strings.CutPrefix(path, "/migrations/"); ok {
+		id, _, _ := strings.Cut(rest, "/")
+		if unescaped, err := url.PathUnescape(id); err == nil {
+			return unescaped
+		}
+	}
+	if m, ok := body.(map[string]any); ok {
+		if id, ok := m["migration_id"].(string); ok {
+			return id
+		}
+	}
+	return ""
 }
 
 // --- buckets ---

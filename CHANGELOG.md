@@ -9,6 +9,28 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+## v0.16.0 — 2026-12-01
+
+### Added
+
+- `pantech billing focus --month YYYY-MM [--format csv|json] [--output FILE]`: a month's billed charges as FinOps
+  FOCUS 1.2 rows (CSV by default), to stdout or a file that is never overwritten without `--force`.
+- `pantech vm access <vm>` (`pantech instances access`): the addresses that connected to a VM's SSH and RDP ports
+  over the last seven days, with counts, first and last seen, country and network.
+- `pantech migrate proposals create | list | get | apply`: ask the AI planner which items of a plan to move, onto
+  which plans, in which waves, and which to leave behind; `create` waits for the proposal (`--no-wait` to return
+  its id), and `apply` writes its choices to the plan.
+- `pantech migrate show` and `plans` show the plan's risk level, what asked for a review, and its review status;
+  `show` also shows the planned servers at the source's public on-demand list prices.
+- `pantech migrate scan-show --inventory` shows each server's CPU and network use over the last 14 days, and the
+  scan shows the source cloud's own security findings; their warnings say why when either could not be read.
+
+### Changed
+
+- A move refused because Pantech is reviewing its plan (`MIGRATION_REVIEW_REQUIRED`) or did not approve it
+  (`MIGRATION_REVIEW_REJECTED`), a proposal held for review (`MIGRATION_PROPOSAL_HELD`) and an unavailable planner
+  (`MIGRATE_PLANNER_UNAVAILABLE`) now say what that means and what to run next.
+
 ## v0.15.1 — 2026-11-30
 
 ### Fixed

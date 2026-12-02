@@ -564,3 +564,46 @@ func itoa(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func TestVMDynamicIPKillSwitchPauseAndHistory(t *testing.T) {
+	t.Run("set sends fallback_policy and paused flags", func(t *testing.T) {
+		f, srv := newFakeAPI(t)
+		vmListForDynamicIP(f)
+		resp := `{"instance_id":"vm_1","schedule":"daily","connections":"keep","on_demand":false,"fallback_policy":"block","paused":true,"state":"active","current_address":"198.51.100.10","next_rotation_at":null,"last_rotated_at":"2026-11-24T00:00:00Z","surcharge_percent":50,"on_demand_used":0,"on_demand_limit":10,"failure_reason":null,"events":[]}`
+		f.on("PUT /instances/vm_1/address-rotation", 200, resp)
+		r := run(t, srv, "", "vm", "dynamic-ip", "set", "web-1", "--schedule", "daily", "--fallback", "block", "--pause", "--yes")
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		body := f.sentJSON("PUT", "/instances/vm_1/address-rotation")
+		if body["fallback_policy"] != "block" || body["paused"] != true {
+			t.Fatalf("body = %v, want fallback_policy=block paused=true", body)
+		}
+		if !strings.Contains(r.stdout, "block (kill switch)") || !strings.Contains(r.stdout, "paused (holding current address)") {
+			t.Fatalf("stdout missing kill switch / paused labels: %q", r.stdout)
+		}
+	})
+
+	t.Run("refuses --pause and --resume together", func(t *testing.T) {
+		_, srv := newFakeAPI(t)
+		r := run(t, srv, "", "vm", "dynamic-ip", "set", "web-1", "--schedule", "daily", "--pause", "--resume", "--yes")
+		if r.err == nil || !IsUsage(r.err) || !strings.Contains(r.err.Error(), "--pause and --resume") {
+			t.Fatalf("err = %v, want usage error", r.err)
+		}
+	})
+
+	t.Run("history --format csv exports events", func(t *testing.T) {
+		f, srv := newFakeAPI(t)
+		vmListForDynamicIP(f)
+		f.on("GET /instances/vm_1/address-rotation", 200, dynamicIPActive)
+		r := run(t, srv, "", "vm", "dynamic-ip", "history", "web-1", "--format", "csv")
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		wantHeader := "occurred_at,kind,from_address,to_address,degraded"
+		wantRow := "2026-11-24T00:00:00Z,rotated,198.51.100.9,198.51.100.10,false"
+		if !strings.Contains(r.stdout, wantHeader) || !strings.Contains(r.stdout, wantRow) {
+			t.Fatalf("csv stdout = %q", r.stdout)
+		}
+	})
+}

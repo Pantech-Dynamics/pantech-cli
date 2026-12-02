@@ -613,6 +613,8 @@ type DynamicIP struct {
 	Schedule         string           `json:"schedule"`
 	Connections      string           `json:"connections"`
 	OnDemand         bool             `json:"on_demand"`
+	FallbackPolicy   string           `json:"fallback_policy"`
+	Paused           bool             `json:"paused"`
 	State            string           `json:"state"`
 	CurrentAddress   *string          `json:"current_address"`
 	NextRotationAt   *string          `json:"next_rotation_at"`

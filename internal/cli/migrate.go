@@ -53,10 +53,16 @@ pantech migrate providers lists the clouds it reads.
      balancers, databases, buckets, Kubernetes clusters, people, SSH keys and
      three months of spend where the cloud offers it.
   4. pantech migrate plan <scan id> --name "Move to Pantech"
-     maps each item to its Pantech equivalent, with a monthly price comparison.
-  5. pantech migrate show <migration id>, edit items with pantech migrate item,
-     and export with pantech migrate terraform, or move item by item:
-     pantech migrate invite, buckets, servers, databases and kubernetes.
+     maps each item to its Pantech equivalent, with what you spend now and what
+     the same size costs on Pantech.
+  5. pantech migrate show <migration id>, edit items with pantech migrate item
+     or ask the AI planner with pantech migrate proposals, and export with
+     pantech migrate terraform, or move item by item: pantech migrate invite,
+     buckets, servers, databases and kubernetes.
+
+Pantech reviews the scanned resources of each plan automatically; a plan with
+a risk level of review or high waits for a short review by Pantech before
+anything moves from it (pantech migrate show says where it stands).
 
 A plan creates nothing on Pantech and changes nothing in the other cloud.
 Each move is free; what it creates bills as usual, and the steps that create
@@ -81,6 +87,7 @@ change.`,
 		newMigrateRenameCmd(a),
 		newMigrateDeleteCmd(a),
 		newMigrateTerraformCmd(a),
+		newMigrateProposalsCmd(a),
 		newMigrateProvidersCmd(a),
 		newMigrateSetFederationCmd(a),
 		newMigrateAgentCmd(a),
@@ -120,6 +127,9 @@ func migrationPath(id string) string  { return "/migrations/" + url.PathEscape(i
 
 // migrateError adds what to run next to the API's Migrate errors.
 func migrateError(err error, id string) error {
+	if r := reviewError(err, id); r != err {
+		return r
+	}
 	switch {
 	case api.IsCode(err, "CLOUD_CONNECTION_NOT_FOUND"):
 		return fmt.Errorf("%w\nSee: pantech migrate connections", err)
@@ -135,6 +145,37 @@ func migrateError(err error, id string) error {
 		return fmt.Errorf("%w\nSee: pantech migrate scans %s", err, id)
 	case api.IsCode(err, "CLOUD_SCAN_NOT_READY"):
 		return fmt.Errorf("%w\nWait for it: pantech migrate scan-show %s --wait", err, id)
+	}
+	return err
+}
+
+// reviewError explains the errors of a plan held for Pantech's review, and of
+// the AI planner, with what to run next. migrationID may be empty when the
+// command did not name the plan.
+func reviewError(err error, migrationID string) error {
+	show := "pantech migrate show <migration id>"
+	proposals := "pantech migrate proposals create <migration id>"
+	if migrationIDPattern.MatchString(migrationID) {
+		show = "pantech migrate show " + migrationID
+		proposals = "pantech migrate proposals create " + migrationID
+	}
+	switch {
+	case api.IsCode(err, "MIGRATION_REVIEW_REQUIRED"):
+		return fmt.Errorf("%w\nPantech is reviewing this plan before anything moves from it; the plan's creator is emailed the decision.\nSee its review status: %s", err, show)
+	case api.IsCode(err, "MIGRATION_REVIEW_REJECTED"):
+		return fmt.Errorf("%w\nPantech did not approve moves from this plan, so nothing can be moved from it. Contact Pantech support if you think this is wrong.\nSee: %s", err, show)
+	case api.IsCode(err, "MIGRATION_PROPOSAL_HELD"):
+		return fmt.Errorf("%w\nThis migration needs a review by Pantech before a proposal can be applied; the plan's creator is emailed the decision.\nSee its review status: %s", err, show)
+	case api.IsCode(err, "MIGRATE_PLANNER_UNAVAILABLE"):
+		return fmt.Errorf("%w\nThe AI planner is not available right now. Plan by hand (pantech migrate show, then pantech migrate item), or try again later.", err)
+	case api.IsCode(err, "MIGRATION_PROPOSAL_RUNNING"):
+		return fmt.Errorf("%w\nWait for it: pantech migrate proposals list %s", err, migrationID)
+	case api.IsCode(err, "MIGRATION_PROPOSAL_STALE"):
+		return fmt.Errorf("%w\nThe plan changed since this proposal was made. Ask for a new one: %s", err, proposals)
+	case api.IsCode(err, "MIGRATION_PROPOSAL_NOT_APPLICABLE"):
+		return fmt.Errorf("%w\nOnly a proposed proposal can be applied. See: pantech migrate proposals list %s", err, migrationID)
+	case api.IsCode(err, "MIGRATION_PROPOSAL_NOT_FOUND"):
+		return fmt.Errorf("%w\nSee: pantech migrate proposals list %s", err, migrationID)
 	}
 	return err
 }
@@ -634,8 +675,75 @@ func scanWarning(w string) string {
 		return "spend could not be read (cost_unavailable)"
 	case strings.HasPrefix(w, "region_denied:"):
 		return "region " + strings.TrimPrefix(w, "region_denied:") + " could not be read (" + w + ")"
+	case strings.HasPrefix(w, "usage_unavailable:"):
+		return "server usage could not be read: " + usageReason(strings.TrimPrefix(w, "usage_unavailable:")) + " (" + w + ")"
+	case strings.HasPrefix(w, "security_findings_unavailable:"):
+		why := "not read"
+		switch strings.TrimPrefix(w, "security_findings_unavailable:") {
+		case "not_enabled":
+			why = "the cloud's threat detection is not turned on"
+		case "permission_denied":
+			why = "the access cannot read them"
+		}
+		return "the cloud's security findings could not be read: " + why + " (" + w + ")"
 	}
 	return w
+}
+
+// usageReason says a usage_unavailable reason in words.
+func usageReason(r string) string {
+	switch r {
+	case "permission_denied":
+		return "the access cannot read the cloud's monitoring"
+	case "not_supported":
+		return "this cloud does not report it"
+	case "provider_error":
+		return "the cloud's monitoring did not answer"
+	case "rate_limited":
+		return "the cloud's monitoring limited the requests"
+	case "truncated":
+		return "too many servers to read it for each"
+	}
+	return r
+}
+
+// instanceUsage is a scanned server's usage, from its inventory item; nil
+// when the source did not report it.
+func instanceUsage(item map[string]json.RawMessage) *api.CloudInstanceUsage {
+	raw, ok := item["usage"]
+	if !ok {
+		return nil
+	}
+	var u *api.CloudInstanceUsage
+	if json.Unmarshal(raw, &u) != nil {
+		return nil
+	}
+	return u
+}
+
+// percent is a share as text: "12.5%".
+func percent(f float64) string {
+	return strconv.FormatFloat(f, 'f', -1, 64) + "%"
+}
+
+// usageText is a server's usage in a few words: CPU average and p95, and
+// network out a day.
+func usageText(u *api.CloudInstanceUsage) string {
+	var parts []string
+	if u.CPUAveragePercent != nil {
+		cpu := "CPU " + percent(*u.CPUAveragePercent) + " avg"
+		if u.CPUP95Percent != nil {
+			cpu += ", p95 " + percent(*u.CPUP95Percent)
+		}
+		parts = append(parts, cpu)
+	}
+	if u.NetworkOutBytesPerDay != nil {
+		parts = append(parts, "out "+bytesText(*u.NetworkOutBytesPerDay)+"/day")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ", ") + " over " + count(u.WindowDays, "day")
 }
 
 func scanItems(s *api.CloudScan) string {
@@ -690,6 +798,26 @@ func scanDetail(out *output.Printer, s *api.CloudScan) output.Detail {
 			cost = append(cost, output.Pair{"  " + m.Month, money(m.AmountMinor, s.Cost.Currency)})
 		}
 		d.Sections = append(d.Sections, cost)
+	}
+	if sf := s.Security; sf != nil {
+		if len(sf.Findings) == 0 {
+			d.Sections = append(d.Sections, []output.Pair{{"Security findings", "none (" + sf.Source + ")"}})
+		} else {
+			var pairs []output.Pair
+			for _, f := range sf.Findings {
+				pairs = append(pairs, output.Pair{"Security finding", fmt.Sprintf("%s: %s on %s", f.Type, count(f.Count, "finding"), count(f.Instances, "server"))})
+			}
+			d.Sections = append(d.Sections, pairs)
+		}
+	}
+	if servers, ok := s.Inventory["instances"]; ok && len(servers) > 0 {
+		read := 0
+		for _, it := range servers {
+			if instanceUsage(it) != nil {
+				read++
+			}
+		}
+		d.Sections = append(d.Sections, []output.Pair{{"Server usage", fmt.Sprintf("read for %d of %s", read, count(len(servers), "server"))}})
 	}
 	var notes []output.Pair
 	for _, w := range s.Warnings {
@@ -876,6 +1004,9 @@ func inventoryDetail(kind string, item map[string]json.RawMessage) string {
 		add(f("instance_type"))
 		add(f("state"))
 		add(f("private_ip"))
+		if u := instanceUsage(item); u != nil {
+			add(usageText(u))
+		}
 	case "volumes":
 		if gb := f("size_gb"); gb != "" {
 			add(gb + " GB")
@@ -1117,24 +1248,51 @@ func itemFlags(it *api.MigrationItem) string {
 	return strings.Join(codes, ", ")
 }
 
-// estimatePairs is a plan's price next to the source account's bill.
-func estimatePairs(out *output.Printer, e *api.MigrationEstimate) []output.Pair {
+// cloudNames is how a plan's estimate names the cloud it moves from.
+var cloudNames = map[string]string{
+	"aws":          "AWS",
+	"gcp":          "Google Cloud",
+	"azure":        "Azure",
+	"huawei":       "Huawei Cloud",
+	"digitalocean": "DigitalOcean",
+	"hetzner":      "Hetzner Cloud",
+	"linode":       "Linode",
+	"vultr":        "Vultr",
+	"contabo":      "Contabo",
+	"openstack":    "OpenStack",
+}
+
+// sourceCloud names the cloud a plan moves from, read from its connection:
+// "your cloud" when the connection is gone or cannot be read, so the plan
+// still prints.
+func sourceCloud(cmd *cobra.Command, c *api.Client, connectionID string) string {
+	if connectionID == "" {
+		return "your cloud"
+	}
+	var conn api.CloudConnection
+	if _, err := api.Get(ctx(cmd), c, connectionPath(connectionID), &conn); err != nil {
+		return "your cloud"
+	}
+	if name, ok := cloudNames[conn.Provider]; ok {
+		return name
+	}
+	return "your cloud"
+}
+
+// estimatePairs is a plan's estimate as two figures: what the source cloud
+// costs now (its bill when Pantech can read it, else the planned servers at
+// that cloud's public on-demand prices) and what the same size costs on
+// Pantech. It shows no difference between them and no other cloud.
+func estimatePairs(out *output.Printer, e *api.MigrationEstimate, cloud string) []output.Pair {
 	if e == nil {
 		return []output.Pair{{"Estimate", "—"}}
 	}
-	pantech := "could not price all of it"
-	if e.PantechPriced && e.PantechMonthlyMinor != nil {
-		pantech = money(*e.PantechMonthlyMinor, e.Currency)
+	if cloud == "" {
+		cloud = "your cloud"
 	}
-	pairs := []output.Pair{{"On Pantech", pantech + out.Dim(" a month")}}
-	if len(e.Covers) > 0 {
-		pairs = append(pairs, output.Pair{"Includes", strings.Join(e.Covers, ", ")})
-	}
-	if len(e.NotCovered) > 0 {
-		pairs = append(pairs, output.Pair{"Not priced", strings.Join(e.NotCovered, ", ")})
-	}
-	source := "unknown"
-	if e.SourceKnown && e.SourceMonthlyMinor != nil {
+	now := "unknown"
+	switch {
+	case e.SourceKnown && e.SourceMonthlyMinor != nil:
 		cur := e.Currency
 		if e.SourceCurrency != nil && *e.SourceCurrency != "" {
 			cur = *e.SourceCurrency
@@ -1143,22 +1301,24 @@ func estimatePairs(out *output.Printer, e *api.MigrationEstimate) []output.Pair 
 		if e.SourceScope == "whole_account" {
 			scope = ", whole account"
 		}
-		source = money(*e.SourceMonthlyMinor, cur) + out.Dim(fmt.Sprintf(" a month (average of %s%s)", count(e.SourceMonths, "month"), scope))
-		if e.PantechPriced && e.PantechMonthlyMinor != nil && cur == e.Currency {
-			diff := *e.SourceMonthlyMinor - *e.PantechMonthlyMinor
-			pairs = append(pairs, output.Pair{"Today", source})
-			switch {
-			case diff > 0:
-				pairs = append(pairs, output.Pair{"Difference", money(diff, cur) + " less a month on Pantech"})
-			case diff < 0:
-				pairs = append(pairs, output.Pair{"Difference", money(-diff, cur) + " more a month on Pantech"})
-			default:
-				pairs = append(pairs, output.Pair{"Difference", "the same"})
-			}
-			return pairs
-		}
+		now = money(*e.SourceMonthlyMinor, cur) + out.Dim(fmt.Sprintf(" a month (your bill, average of %s%s)", count(e.SourceMonths, "month"), scope))
+	case e.SourceListPriced && e.SourceListMonthlyMinor != nil:
+		now = "about " + money(*e.SourceListMonthlyMinor, "USD") + out.Dim(fmt.Sprintf(" a month for %s at public on-demand prices", count(e.SourceListServers, "server")))
+	case e.SourceListUnpriced > 0:
+		now = fmt.Sprintf("unknown: %s of %d with no public price", count(e.SourceListUnpriced, "server"), e.SourceListServers)
 	}
-	return append(pairs, output.Pair{"Today", source})
+	pantech := "could not price all of it"
+	if e.PantechPriced && e.PantechMonthlyMinor != nil {
+		pantech = money(*e.PantechMonthlyMinor, e.Currency) + out.Dim(" a month")
+	}
+	pairs := []output.Pair{{"Now on " + cloud, now}, {"Same size on Pantech", pantech}}
+	if len(e.Covers) > 0 {
+		pairs = append(pairs, output.Pair{"Includes", strings.Join(e.Covers, ", ")})
+	}
+	if len(e.NotCovered) > 0 {
+		pairs = append(pairs, output.Pair{"Not priced", strings.Join(e.NotCovered, ", ")})
+	}
+	return pairs
 }
 
 func byKind(s *api.MigrationSummary) string {
@@ -1193,18 +1353,49 @@ func byKind(s *api.MigrationSummary) string {
 	return strings.Join(parts, ", ")
 }
 
-func migrationDetail(out *output.Printer, m *api.Migration) output.Detail {
+func migrationDetail(out *output.Printer, m *api.Migration, cloud string) output.Detail {
 	return output.Detail{
 		Title:    m.Name,
 		State:    out.State(m.Stage),
 		Subtitle: m.ID,
 		Sections: [][]output.Pair{
 			{{"Region", m.Region}, {"Scan", m.ScanID}, {"Connection", m.ConnectionID}},
+			reviewPairs(m),
 			{{"Planned", strconv.Itoa(m.Summary.Planned)}, {"Excluded", strconv.Itoa(m.Summary.Excluded)}, {"Unsupported", strconv.Itoa(m.Summary.Unsupported)}, {"By kind", byKind(&m.Summary)}},
-			estimatePairs(out, m.Estimate),
+			estimatePairs(out, m.Estimate, cloud),
 			{{"Created", output.When(m.CreatedAt)}, {"Updated", output.When(m.UpdatedAt)}},
 		},
 	}
+}
+
+// reviewText says a plan's review status in words.
+func reviewText(status string) string {
+	switch status {
+	case "not_required":
+		return "not needed: moves can start"
+	case "pending":
+		return "pending: Pantech reviews the plan before anything moves; its creator is emailed the decision"
+	case "approved":
+		return "approved: moves can start"
+	case "rejected":
+		return "not approved: nothing can be moved from this plan"
+	case "":
+		return "—"
+	}
+	return status
+}
+
+// reviewPairs are a plan's risk level, what asked for a review, and the
+// review's status.
+func reviewPairs(m *api.Migration) []output.Pair {
+	if m.RiskLevel == nil && m.ReviewStatus == "" {
+		return nil
+	}
+	pairs := []output.Pair{{"Risk", output.Or(m.RiskLevel)}}
+	for _, r := range m.RiskReasons {
+		pairs = append(pairs, output.Pair{"  Why", r.Message + " (" + r.Code + ")"})
+	}
+	return append(pairs, output.Pair{"Review", reviewText(m.ReviewStatus)})
 }
 
 // printItems prints a plan's items, a table per kind, each followed by
@@ -1253,7 +1444,7 @@ func newMigratePlanCmd(a *app) *cobra.Command {
 	var name, region string
 	cmd := &cobra.Command{
 		Use:   "plan <scan id> --name NAME",
-		Short: "Plan a migration from a scan, with a monthly price comparison",
+		Short: "Plan a migration from a scan, with a monthly cost estimate",
 		Long: `Plan a move from a scan that succeeded: each server, disk, network, firewall
 group, database, key and person mapped to its Pantech equivalent, sized
 against today's plans, with anything that cannot move yet flagged and
@@ -1285,12 +1476,16 @@ left out. At most 25 migrations per organization. Owners and admins only.`,
 				a.out.Line("%s", output.Clean(m.ID))
 			default:
 				a.out.Success("Planned %s: %d to move, %d excluded, %d unsupported.", m.ID, m.Summary.Planned, m.Summary.Excluded, m.Summary.Unsupported)
-				d := migrationDetail(a.out, &m)
+				d := migrationDetail(a.out, &m, sourceCloud(cmd, c, m.ConnectionID))
 				d.Next = [][2]string{
 					{"See every item", "pantech migrate show " + m.ID},
+					{"Ask the AI planner", "pantech migrate proposals create " + m.ID},
 					{"Export it", "pantech migrate terraform " + m.ID},
 				}
 				a.out.Print(d)
+				if m.ReviewStatus == "pending" {
+					a.out.Warn("Pantech reviews this plan before anything moves from it; its creator is emailed the decision. Planning, editing and exporting work meanwhile.")
+				}
 			}
 			return nil
 		},
@@ -1322,9 +1517,13 @@ func newMigratePlansCmd(a *app) *cobra.Command {
 			rows := make([][]string, len(plans))
 			for i := range plans {
 				m := &plans[i]
-				rows[i] = []string{a.out.Dim(m.ID), m.Name, m.Region, strconv.Itoa(m.Summary.Planned), strconv.Itoa(m.Summary.Excluded), strconv.Itoa(m.Summary.Unsupported), output.Ago(m.CreatedAt)}
+				review := m.ReviewStatus
+				if review == "" {
+					review = "—"
+				}
+				rows[i] = []string{a.out.Dim(m.ID), m.Name, m.Region, strconv.Itoa(m.Summary.Planned), strconv.Itoa(m.Summary.Excluded), strconv.Itoa(m.Summary.Unsupported), output.Or(m.RiskLevel), review, output.Ago(m.CreatedAt)}
 			}
-			a.out.Table([]string{"id", "name", "region", "planned", "excluded", "unsupported", "created"}, rows)
+			a.out.Table([]string{"id", "name", "region", "planned", "excluded", "unsupported", "risk", "review", "created"}, rows)
 			a.out.Summary(count(len(plans), "plan"))
 			return nil
 		},
@@ -1335,10 +1534,13 @@ func newMigrateShowCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:     "show <migration id>",
 		Aliases: []string{"get"},
-		Short:   "Show a migration plan: every item, its flags, and the price comparison",
+		Short:   "Show a migration plan: every item, its flags, and the cost estimate",
 		Long: `Show a migration plan: every item grouped by kind, with its status (planned,
 excluded or unsupported), what it becomes on Pantech and its flags (a "!" flag
-makes it unsupported), and a price comparison computed from today's prices.
+makes it unsupported), and a cost estimate computed from today's prices: what
+you spend now on your current cloud (your bill, or the same servers at its
+public on-demand prices when the bill cannot be read) and what the same size
+costs on Pantech.
 Use an item's key with pantech migrate item to change it.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1354,7 +1556,7 @@ Use an item's key with pantech migrate item to change it.`,
 				a.out.Line("%s", output.Clean(m.ID))
 				return nil
 			}
-			a.out.Print(migrationDetail(a.out, &m))
+			a.out.Print(migrationDetail(a.out, &m, sourceCloud(cmd, c, m.ConnectionID)))
 			if len(m.Items) == 0 {
 				a.out.Note("\nThis plan has no items.")
 			} else {
@@ -1363,6 +1565,7 @@ Use an item's key with pantech migrate item to change it.`,
 			if !a.out.Quiet {
 				a.out.Note("")
 				a.out.Next("Change an item", "pantech migrate item "+m.ID+" --key <key> --exclude")
+				a.out.Next("Ask the AI planner", "pantech migrate proposals create "+m.ID)
 				a.out.Next("Export it", "pantech migrate terraform "+m.ID)
 			}
 			return nil
@@ -1453,7 +1656,7 @@ stay unsupported.`,
 			a.out.Line("")
 			a.out.Print(output.Detail{Title: m.Name, Subtitle: m.ID, Sections: [][]output.Pair{
 				{{"Planned", strconv.Itoa(m.Summary.Planned)}, {"Excluded", strconv.Itoa(m.Summary.Excluded)}, {"Unsupported", strconv.Itoa(m.Summary.Unsupported)}},
-				estimatePairs(a.out, m.Estimate),
+				estimatePairs(a.out, m.Estimate, sourceCloud(cmd, c, m.ConnectionID)),
 			}})
 			return nil
 		},

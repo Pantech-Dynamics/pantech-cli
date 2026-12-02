@@ -19,8 +19,9 @@ import (
 //	2  bad usage (cobra's own errors)
 //	3  not signed in, or the key was refused (401) or lacks the scope (403)
 //	4  not found (404)
-//	5  an operation, order (domain orders too), connection check, scan, DNS
-//	   record change, certificate request or dynamic IP setup finished, but failed
+//	5  an operation, order (domain orders too), connection check, scan,
+//	   migration proposal, DNS record change, certificate request or dynamic IP
+//	   setup finished, but failed
 //	130 interrupted
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

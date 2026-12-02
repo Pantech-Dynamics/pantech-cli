@@ -166,7 +166,35 @@ type CloudScan struct {
 	Cost         *CloudCost                              `json:"cost"`
 	Warnings     []string                                `json:"warnings"`
 	Truncated    []string                                `json:"truncated"`
+	Security     *CloudSecurityFindings                  `json:"security_findings"`
 	Inventory    map[string][]map[string]json.RawMessage `json:"inventory"`
+}
+
+// CloudSecurityFindings is the source cloud's own security findings on the
+// scanned servers: finding types and counts only. Null when not read; the
+// scan's warnings then say why.
+type CloudSecurityFindings struct {
+	Source   string `json:"source"`
+	Findings []struct {
+		Type      string `json:"type"`
+		Count     int    `json:"count"`
+		Instances int    `json:"instances"`
+	} `json:"findings"`
+}
+
+// CloudInstanceUsage is a scanned server's CPU, network and disk use over
+// the last WindowDays, from the source cloud's own monitoring. A figure the
+// source does not report is nil, never estimated.
+type CloudInstanceUsage struct {
+	WindowDays            int      `json:"window_days"`
+	Samples               int      `json:"samples"`
+	CPUAveragePercent     *float64 `json:"cpu_average_percent"`
+	CPUP95Percent         *float64 `json:"cpu_p95_percent"`
+	NetworkOutBytesPerDay *int64   `json:"network_out_bytes_per_day"`
+	NetworkInBytesPerDay  *int64   `json:"network_in_bytes_per_day"`
+	DiskReadBytesPerDay   *int64   `json:"disk_read_bytes_per_day"`
+	DiskWriteBytesPerDay  *int64   `json:"disk_write_bytes_per_day"`
+	Source                string   `json:"source"`
 }
 
 func (s *CloudScan) Done() bool { return s.Status == "succeeded" || s.Status == "failed" }
@@ -255,6 +283,12 @@ type MigrationEstimate struct {
 	SourceCurrency      *string  `json:"source_currency"`
 	SourceMonths        int      `json:"source_months"`
 	SourceScope         string   `json:"source_scope"`
+	// The planned servers' source machines at their provider's public
+	// on-demand list price, in USD cents a month; nil unless SourceListPriced.
+	SourceListPriced       bool   `json:"source_list_priced"`
+	SourceListMonthlyMinor *int64 `json:"source_list_monthly_minor"`
+	SourceListServers      int    `json:"source_list_servers"`
+	SourceListUnpriced     int    `json:"source_list_unpriced"`
 }
 
 type MigrationSummary struct {
@@ -279,6 +313,60 @@ type Migration struct {
 	Items        []MigrationItem    `json:"items"`
 	CreatedAt    *string            `json:"created_at"`
 	UpdatedAt    *string            `json:"updated_at"`
+	// RiskLevel is what Pantech's automatic review of the scanned resources
+	// found: safe, review or high; nil for a plan made before plans were
+	// reviewed. ReviewStatus is not_required, pending, approved or rejected.
+	RiskLevel    *string               `json:"risk_level"`
+	RiskReasons  []MigrationRiskReason `json:"risk_reasons"`
+	ReviewStatus string                `json:"review_status"`
+}
+
+// MigrationRiskReason is one thing about the scanned resources that asked
+// for a review. Message is safe to show as is.
+type MigrationRiskReason struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Count   int    `json:"count"`
+}
+
+// MigrationProposal is an AI planner's proposal for a migration: which items
+// to move, onto which plan, in which wave, and which to leave behind. It
+// changes nothing until applied. Status is running, proposed, held (the
+// migration needs a review by Pantech first), failed or applied.
+type MigrationProposal struct {
+	ID          string                 `json:"id"`
+	MigrationID string                 `json:"migration_id"`
+	Status      string                 `json:"status"`
+	FailureCode *string                `json:"failure_code"`
+	SafetyLevel string                 `json:"safety_level"`
+	Proposal    *MigrationProposalPlan `json:"proposal"`
+	CreatedAt   *string                `json:"created_at"`
+	CompletedAt *string                `json:"completed_at"`
+	AppliedAt   *string                `json:"applied_at"`
+}
+
+func (p *MigrationProposal) Done() bool { return p.Status != "running" }
+
+// MigrationProposalPlan is a validated proposal; nil while running or after
+// a failure. Savings are in minor units of Currency (USD).
+type MigrationProposalPlan struct {
+	Items                   []MigrationProposalItem `json:"items"`
+	SafetySummary           string                  `json:"safety_summary"`
+	Risks                   []string                `json:"risks"`
+	CustomerQuestions       []string                `json:"customer_questions"`
+	TotalMonthlySavingMinor int64                   `json:"total_monthly_saving_minor"`
+	Currency                string                  `json:"currency"`
+}
+
+// MigrationProposalItem is what the proposal does with one item: move it
+// (onto PantechPlanSlug, in Wave) or leave_behind (wave 0).
+type MigrationProposalItem struct {
+	ItemKey            string  `json:"item_key"`
+	Action             string  `json:"action"`
+	PantechPlanSlug    *string `json:"pantech_plan_slug"`
+	Wave               int     `json:"wave"`
+	DowntimeNote       string  `json:"downtime_note"`
+	MonthlySavingMinor int64   `json:"monthly_saving_minor"`
 }
 
 type MigrationTerraformFile struct {
@@ -367,4 +455,52 @@ func WaitCloudScan(ctx context.Context, c *Client, id string, onUpdate func(*Clo
 		case <-time.After(MigratePollInterval):
 		}
 	}
+}
+
+// WaitMigrationProposal polls a proposal until it is no longer running.
+// A failed proposal is a *MigrateFailed.
+func WaitMigrationProposal(ctx context.Context, c *Client, migrationID, id string, raw *[]byte) (*MigrationProposal, error) {
+	for {
+		var p MigrationProposal
+		res, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/migrations/" + url.PathEscape(migrationID) + "/proposals/" + url.PathEscape(id)}, &p)
+		if err != nil {
+			return nil, err
+		}
+		if raw != nil {
+			*raw = res.Body
+		}
+		if p.Done() {
+			if p.Status == "failed" {
+				return &p, p.Failed()
+			}
+			return &p, nil
+		}
+		select {
+		case <-ctx.Done():
+			return &p, ctx.Err()
+		case <-time.After(MigratePollInterval):
+		}
+	}
+}
+
+// proposalFailures say why a proposal failed, by failure_code.
+var proposalFailures = map[string]string{
+	"round_limit":       "the planner did not settle on a proposal in time",
+	"time_limit":        "the planner ran out of time",
+	"model_unavailable": "the planner is not answering right now",
+	"invalid_proposal":  "the planner's proposal did not pass Pantech's checks",
+	"interrupted":       "the proposal was interrupted",
+}
+
+// Failed is a failed proposal as a *MigrateFailed.
+func (p *MigrationProposal) Failed() *MigrateFailed {
+	code := "unknown"
+	if p.FailureCode != nil && *p.FailureCode != "" {
+		code = *p.FailureCode
+	}
+	msg := proposalFailures[code]
+	if msg == "" {
+		msg = "the planner could not make a proposal"
+	}
+	return &MigrateFailed{What: "proposal", ID: p.ID, Failure: &CloudFailure{Code: code, Message: msg + ". Ask for a new one, or plan by hand."}}
 }

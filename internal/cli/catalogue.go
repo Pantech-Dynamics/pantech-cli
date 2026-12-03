@@ -60,7 +60,10 @@ func newImagesCmd(a *app) *cobra.Command {
 		Short: "List the operating system images",
 		Long: `List the operating system images. An encrypted image keeps the VM's disk,
 its snapshots and backups encrypted at rest, each VM with its own key; it is
-listed only once encrypted VMs are enabled for your organization.`,
+listed only once encrypted VMs are enabled for your organization.
+
+The agent column lists the zones where a VM from the image can have the agent
+and a dynamic IP (--dynamic-ip on "pantech vm create"); "—" means none.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -80,9 +83,13 @@ listed only once encrypted VMs are enabled for your organization.`,
 				if img.Encrypted {
 					encrypted = "yes"
 				}
-				rows[i] = []string{img.Slug, img.Name + " " + img.Version, encrypted, a.out.Dim(strings.Join(img.Zones, ", "))}
+				agent := a.out.Dim("—")
+				if zones := img.AgentZoneList(); len(zones) > 0 {
+					agent = strings.Join(zones, ", ")
+				}
+				rows[i] = []string{img.Slug, img.Name + " " + img.Version, encrypted, a.out.Dim(strings.Join(img.Zones, ", ")), agent}
 			}
-			a.out.Table([]string{"image", "name", "encrypted", "zones"}, rows)
+			a.out.Table([]string{"image", "name", "encrypted", "zones", "agent"}, rows)
 			a.out.Summary(count(len(images), "image"))
 			return nil
 		},

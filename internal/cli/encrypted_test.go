@@ -11,6 +11,36 @@ const imagesBody = `{"data":[
 {"id":"img_3","slug":"debian-12","name":"Debian","version":"12","zones":[]}
 ],"next_cursor":null}`
 
+func TestImagesShowWhereTheAgentRuns(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("GET /images", 200, `{"data":[
+{"id":"img_1","slug":"ubuntu-24-04","name":"Ubuntu","version":"24.04 LTS","zones":["af-abj-1","af-abj-2"],"agent_supported":true,"agent_zones":["af-abj-1","af-abj-2"]},
+{"id":"img_2","slug":"windows-server-2025","name":"Windows Server","version":"2025","zones":["af-abj-1","af-abj-2"],"agent_supported":false,"agent_zones":["af-abj-1"]},
+{"id":"img_3","slug":"debian-12","name":"Debian","version":"12","zones":["af-abj-1"],"agent_supported":false,"agent_zones":[]},
+{"id":"img_4","slug":"ubuntu-26-04","name":"Ubuntu","version":"26.04 LTS","zones":["af-abj-2"],"agent_supported":true}
+],"next_cursor":null}`)
+	r := run(t, srv, "", "images")
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	lines := map[string]string{}
+	for _, line := range strings.Split(r.stdout, "\n") {
+		if fs := strings.Fields(line); len(fs) > 0 {
+			lines[fs[0]] = line
+		}
+	}
+	if w := lines["windows-server-2025"]; !strings.HasSuffix(strings.TrimSpace(w), "af-abj-1") || strings.HasSuffix(strings.TrimSpace(w), "af-abj-2") {
+		t.Errorf("windows agent zones: %q", w)
+	}
+	if d := lines["debian-12"]; !strings.HasSuffix(strings.TrimSpace(d), "—") {
+		t.Errorf("debian agent column: %q", d)
+	}
+	// An older API without agent_zones: agent_supported means every zone.
+	if u := lines["ubuntu-26-04"]; strings.Count(u, "af-abj-2") != 2 {
+		t.Errorf("ubuntu-26-04 agent column: %q", u)
+	}
+}
+
 func TestImagesShowTheEncryptedColumn(t *testing.T) {
 	f, srv := newFakeAPI(t)
 	f.on("GET /images", 200, imagesBody)

@@ -92,6 +92,22 @@ type Image struct {
 	// with. Both are absent from an older API, which reads as plain.
 	Encrypted          bool    `json:"encrypted"`
 	EncryptedVariantOf *string `json:"encrypted_variant_of"`
+	// AgentZones are the zones where a VM from this image can have the agent
+	// and so a dynamic IP. An older API sends only AgentSupported, which
+	// means every zone in Zones.
+	AgentSupported bool     `json:"agent_supported"`
+	AgentZones     []string `json:"agent_zones"`
+}
+
+// AgentZoneList is where the agent (and dynamic IP) can be set at creation.
+func (i Image) AgentZoneList() []string {
+	if i.AgentZones != nil {
+		return i.AgentZones
+	}
+	if i.AgentSupported {
+		return i.Zones
+	}
+	return nil
 }
 
 type Region struct {

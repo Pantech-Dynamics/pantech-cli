@@ -9,6 +9,12 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+### Added
+
+- `pantech images` has an **agent** column: the zones where a VM from the
+  image can have the agent and a dynamic IP (`--dynamic-ip`). Windows Server
+  lists only the zones where it sets the agent up on first boot.
+
 ## v0.16.0 — 2026-12-01
 
 ### Added

@@ -122,6 +122,24 @@ func TestVMActivityWithoutPrograms(t *testing.T) {
 	}
 }
 
+// Every figure the API does not know is null, and none of them is shown as 0.
+func TestVMInsightsNothingKnown(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("GET /instances/vm_1/activity", 200, `{"as_of":"2026-12-04T10:00:00Z","cpu_percent":null,"memory_percent":null,"disk_percent":null,"network_in_bps":null,"network_out_bps":null,"programs":[],"source":"measured_by_platform"}`)
+	f.on("GET /instances/vm_1/sizing", 200, `{"instance_id":"vm_1","plan":{"id":"plan_2","name":"Starter"},"monthly_price":null,"month_to_date":null,
+"usage":{"window_days":5,"cpu_avg_percent":null,"cpu_p95_percent":null,"memory_avg_percent":null,"memory_p95_percent":null,"disk_used_percent":null},
+"verdict":"right_size","reason":"It fits.","suggestion":null,"source":"measured_by_platform","as_of":"2026-12-04T10:00:00Z"}`)
+	for _, what := range []string{"activity", "sizing"} {
+		r := run(t, srv, "", "vm", what, "vm_1")
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if strings.Contains(r.stdout, "0%") || strings.Contains(r.stdout, "0 B/s") || strings.Contains(r.stdout, "Price") {
+			t.Errorf("%s shows a figure nobody measured:\n%s", what, r.stdout)
+		}
+	}
+}
+
 func TestVMInsightsErrors(t *testing.T) {
 	f, srv := newFakeAPI(t)
 	for _, what := range []string{"sizing", "activity"} {

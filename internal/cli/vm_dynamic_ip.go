@@ -453,7 +453,7 @@ func printDynamicIP(a *app, ref string, d *api.DynamicIP, showEvents bool) {
 	}
 }
 
-// checkDynamicIPImage refuses an image that cannot route a dynamic IP where
+// checkDynamicIPImage refuses an image that cannot have a dynamic IP where
 // the VM goes, before anything is ordered. What it cannot tell (an image or
 // region the lists do not have, a list that cannot be read) is the API's to
 // decide, which checks again before it takes a payment.

@@ -20,8 +20,8 @@ release workflow refuses a tag that has no section here.
   the busiest programs by name.
 - `pantech images` has an **agent** column, the zones where a VM from the image can have the Pantech agent, and a
   **dynamic ip** column, the zones where it can also have a dynamic IP (`--dynamic-ip`). Windows Server lists only the
-  zones where it sets the agent up on first boot; Rocky Linux 8 and openSUSE Leap 15.5 take the agent but no dynamic
-  IP. `--json` has `agent_supported`, `agent_zones` and `dynamic_ip_zones`.
+  zones where it sets the agent up on first boot. Fewer images offer a dynamic IP than run the agent: Ubuntu 24.04 and
+  26.04, Debian 12, Rocky Linux 9 and Windows Server. `--json` has `agent_supported`, `agent_zones` and `dynamic_ip_zones`.
 
 ### Changed
 

@@ -9,6 +9,16 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+## v0.17.0 — 2026-12-04
+
+### Added
+
+- `pantech vm sizing <vm>` (`pantech instances sizing`): what a VM costs a month and so far this billing period, how much of its
+  plan it uses, and whether the plan is the right size, too small or too big, with a better-fitting plan, its price
+  and how to get there.
+- `pantech vm activity <vm>` (`pantech instances activity`): what uses a VM right now: CPU, memory, disk, network and
+  the busiest programs by name.
+
 ## v0.16.0 — 2026-12-01
 
 ### Added

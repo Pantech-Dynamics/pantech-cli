@@ -38,6 +38,8 @@ func newVMCmd(a *app) *cobra.Command {
 		newVMPrivateNetworkCmd(a),
 		newVMDynamicIPCmd(a),
 		newVMAccessCmd(a),
+		newVMSizingCmd(a),
+		newVMActivityCmd(a),
 		newOrdersCmd(a, "/instance-orders", "VM"),
 	)
 	return cmd

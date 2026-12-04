@@ -669,3 +669,62 @@ type InstanceAccess struct {
 		Network   *string `json:"network"`
 	} `json:"sources"`
 }
+
+// Money is an exact amount in minor units (kobo or cents) of its currency.
+type Money struct {
+	AmountMinor int64  `json:"amount_minor"`
+	Currency    string `json:"currency"`
+}
+
+// InstanceSizing is what an instance costs, how much of its plan it uses and
+// whether the plan fits. Suggestion is nil when no other plan fits better;
+// usage figures are nil where nothing was
+// measured. Prices are before VAT, and nil when there is none.
+type InstanceSizing struct {
+	InstanceID string `json:"instance_id"`
+	Plan       struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"plan"`
+	MonthlyPrice *Money `json:"monthly_price"`
+	MonthToDate  *Money `json:"month_to_date"`
+	Usage        struct {
+		WindowDays       int      `json:"window_days"`
+		CPUAvgPercent    *float64 `json:"cpu_avg_percent"`
+		CPUP95Percent    *float64 `json:"cpu_p95_percent"`
+		MemoryAvgPercent *float64 `json:"memory_avg_percent"`
+		MemoryP95Percent *float64 `json:"memory_p95_percent"`
+		DiskUsedPercent  *float64 `json:"disk_used_percent"`
+	} `json:"usage"`
+	Verdict    string `json:"verdict"`
+	Reason     string `json:"reason"`
+	Suggestion *struct {
+		Plan struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"plan"`
+		MonthlyPrice      Money  `json:"monthly_price"`
+		MonthlyDifference Money  `json:"monthly_difference"`
+		How               string `json:"how"`
+	} `json:"suggestion"`
+	Source string  `json:"source"`
+	AsOf   *string `json:"as_of"`
+}
+
+// InstanceActivity is what uses an instance now. A figure is nil where it is
+// not measured; network figures are bytes a second, and
+// a program's name comes from inside the VM.
+type InstanceActivity struct {
+	AsOf          *string  `json:"as_of"`
+	CPUPercent    *float64 `json:"cpu_percent"`
+	MemoryPercent *float64 `json:"memory_percent"`
+	DiskPercent   *float64 `json:"disk_percent"`
+	NetworkInBPS  *float64 `json:"network_in_bps"`
+	NetworkOutBPS *float64 `json:"network_out_bps"`
+	Programs      []struct {
+		Name       string  `json:"name"`
+		CPUPercent float64 `json:"cpu_percent"`
+		MemoryMB   float64 `json:"memory_mb"`
+	} `json:"programs"`
+	Source string `json:"source"`
+}

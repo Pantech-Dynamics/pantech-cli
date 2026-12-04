@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -451,6 +453,49 @@ func printDynamicIP(a *app, ref string, d *api.DynamicIP, showEvents bool) {
 	}
 }
 
+// checkDynamicIPImage refuses an image that cannot route a dynamic IP where
+// the VM goes, before anything is ordered. What it cannot tell (an image or
+// region the lists do not have, a list that cannot be read) is the API's to
+// decide, which checks again before it takes a payment.
+func checkDynamicIPImage(cmd *cobra.Command, c *api.Client, slug, region string) error {
+	images, err := api.ListAll[api.Image](ctx(cmd), c, "/images", nil)
+	if err != nil {
+		return nil
+	}
+	i := slices.IndexFunc(images, func(img api.Image) bool { return img.Slug == slug })
+	if i < 0 {
+		return nil
+	}
+	zones := images[i].DynamicIPZoneList()
+	if len(zones) == 0 {
+		return fmt.Errorf("%s cannot have a dynamic IP: choose an image with zones under \"dynamic ip\" in \"pantech images\", or leave out --dynamic-ip", slug)
+	}
+	regions, err := api.ListAll[api.Region](ctx(cmd), c, "/regions", nil)
+	if err != nil {
+		return nil
+	}
+	var targets []string
+	for _, r := range regions {
+		if region != "" && r.Code != region {
+			continue
+		}
+		for _, p := range r.Placements {
+			if p.Kind != "standard" {
+				continue
+			}
+			if slices.Contains(zones, p.Zone) {
+				return nil
+			}
+			targets = append(targets, p.Zone)
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s can have a dynamic IP in %s only, and this VM goes to %s: choose an image that lists that zone under \"dynamic ip\" in \"pantech images\", or leave out --dynamic-ip",
+		slug, strings.Join(zones, ", "), strings.Join(targets, " or "))
+}
+
 func dynamicIPError(cmd *cobra.Command, c *api.Client, vmID, ref string, err error) error {
 	switch {
 	case api.IsCode(err, "ADDRESS_ROTATION_NOT_FOUND"):
@@ -459,6 +504,8 @@ func dynamicIPError(cmd *cobra.Command, c *api.Client, vmID, ref string, err err
 		return &hinted{err: err, hint: fmt.Sprintf("Attach the VM to the private network first, then try again:\n  pantech vm private-network attach %s", ref)}
 	case api.IsCode(err, "ADDRESS_ROTATION_NEEDS_AGENT"):
 		return &hinted{err: err, hint: "Install or upgrade the Pantech agent to 0.5.0 or newer on the VM, then try again."}
+	case api.IsCode(err, "ADDRESS_ROTATION_UNAVAILABLE"):
+		return &hinted{err: err, hint: "A dynamic IP needs a standard VM whose image lists its zone under \"dynamic ip\" in \"pantech images\"."}
 	case api.IsCode(err, "ADDRESS_ROTATION_NOT_ENABLED"):
 		return &hinted{err: err, hint: "Dynamic IP is in closed beta: ask support to switch it on for your organization."}
 	case api.IsCode(err, "ADDRESS_ROTATION_ON_DEMAND_OFF"):

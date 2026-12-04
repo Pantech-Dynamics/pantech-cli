@@ -18,9 +18,15 @@ release workflow refuses a tag that has no section here.
   and how to get there.
 - `pantech vm activity <vm>` (`pantech instances activity`): what uses a VM right now: CPU, memory, disk, network and
   the busiest programs by name.
-- `pantech images` has an **agent** column: the zones where a VM from the
-  image can have the agent. Windows Server lists only the zones where it sets
-  the agent up on first boot.
+- `pantech images` has an **agent** column, the zones where a VM from the image can have the Pantech agent, and a
+  **dynamic ip** column, the zones where it can also have a dynamic IP (`--dynamic-ip`). Windows Server lists only the
+  zones where it sets the agent up on first boot; Rocky Linux 8 and openSUSE Leap 15.5 take the agent but no dynamic
+  IP. `--json` has `agent_supported`, `agent_zones` and `dynamic_ip_zones`.
+
+### Changed
+
+- `pantech vm create --dynamic-ip` refuses an image that cannot have a dynamic IP in the VM's zone before it orders
+  anything, and says where to find one that can.
 
 ## v0.16.0 — 2026-12-01
 

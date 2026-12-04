@@ -514,6 +514,64 @@ func TestVMCreateWithDynamicIP(t *testing.T) {
 		}
 	})
 
+	t.Run("refuses an image that cannot have a dynamic IP in the VM's zone before ordering", func(t *testing.T) {
+		const images = `{"data":[
+{"id":"img_1","slug":"rocky-linux-8","name":"Rocky Linux","version":"8","zones":["af-abj-1","af-abj-2"],"agent_supported":true,"agent_zones":["af-abj-1","af-abj-2"],"dynamic_ip_zones":[]},
+{"id":"img_2","slug":"windows-server-2025","name":"Windows Server","version":"2025","zones":["af-abj-1","af-abj-2"],"agent_supported":false,"agent_zones":["af-abj-2"],"dynamic_ip_zones":["af-abj-2"]},
+{"id":"img_3","slug":"ubuntu-24-04","name":"Ubuntu","version":"24.04 LTS","zones":["af-abj-1"],"agent_supported":true,"agent_zones":["af-abj-1"],"dynamic_ip_zones":["af-abj-1"]},
+{"id":"img_4","slug":"debian-11","name":"Debian","version":"11","zones":["af-abj-1"],"agent_supported":false,"agent_zones":[]},
+{"id":"img_5","slug":"ubuntu-26-04","name":"Ubuntu","version":"26.04 LTS","zones":["af-abj-1"],"agent_supported":true}
+],"next_cursor":null}`
+		const regions = `{"data":[{"code":"af-abj","placements":[{"kind":"standard","zone":"af-abj-1","available":true},{"kind":"vpc","zone":"af-abj-2","available":true}]}],"next_cursor":null}`
+		for _, c := range []struct {
+			image, region, regions string
+			wantErr                string
+		}{
+			{image: "rocky-linux-8", regions: regions, wantErr: "rocky-linux-8 cannot have a dynamic IP"},
+			{image: "windows-server-2025", regions: regions, wantErr: "in af-abj-2 only, and this VM goes to af-abj-1"},
+			{image: "windows-server-2025", region: "af-abj", regions: regions, wantErr: "in af-abj-2 only"},
+			// An older API without dynamic_ip_zones: where the agent runs.
+			{image: "debian-11", regions: regions, wantErr: "debian-11 cannot have a dynamic IP"},
+			{image: "ubuntu-26-04", regions: regions},
+			{image: "ubuntu-24-04", region: "af-abj", regions: regions},
+			// What the lists cannot tell is the API's to decide.
+			{image: "made-up", regions: regions},
+			{image: "windows-server-2025", region: "elsewhere", regions: regions},
+			{image: "windows-server-2025"},
+		} {
+			f, srv := newFakeAPI(t)
+			f.on("GET /images", 200, images).on("GET /plans", 200, plansBody).on("POST /instances", 202, orderAccepted)
+			if c.regions != "" {
+				f.on("GET /regions", 200, c.regions)
+			}
+			args := []string{"vm", "create", "--ssh-key", "sshk_test1", "--name", "edge-1", "--plan", "starter", "--image", c.image,
+				"--security-group", "sg_locked", "--dynamic-ip", "weekly", "--yes", "--no-wait"}
+			if c.region != "" {
+				args = append(args, "--region", c.region)
+			}
+			r := run(t, srv, "", args...)
+			switch {
+			case c.wantErr == "" && r.err != nil:
+				t.Errorf("%s: %v", c.image, r.err)
+			case c.wantErr != "" && (r.err == nil || !strings.Contains(r.err.Error(), c.wantErr)):
+				t.Errorf("%s: err = %v, want %q", c.image, r.err, c.wantErr)
+			}
+			if got := len(f.sent("POST", "/instances")); got != map[bool]int{true: 1}[c.wantErr == ""] {
+				t.Errorf("%s: %d orders", c.image, got)
+			}
+		}
+	})
+
+	t.Run("the API's refusal of the image points at pantech images", func(t *testing.T) {
+		f, srv := newFakeAPI(t)
+		f.on("GET /plans", 200, plansBody).
+			on("POST /instances", 409, `{"status":409,"code":"ADDRESS_ROTATION_UNAVAILABLE","title":"Dynamic IP not available","detail":"API detail."}`)
+		r := run(t, srv, "", append(append([]string{}, base...), "--security-group", "sg_locked", "--dynamic-ip", "weekly", "--yes", "--no-wait")...)
+		if !api.IsCode(r.err, "ADDRESS_ROTATION_UNAVAILABLE") || !strings.Contains(r.err.Error(), `under "dynamic ip"`) {
+			t.Fatalf("err = %v", r.err)
+		}
+	})
+
 	t.Run("confirmation mentions the surcharge percent", func(t *testing.T) {
 		f, srv := newFakeAPI(t)
 		f.on("GET /plans", 200, plansBody)

@@ -188,6 +188,11 @@ pantech vm dynamic-ip rotate edge-1
 pantech vm dynamic-ip off edge-1
 ```
 
+The image decides where a VM can have one: the `dynamic ip` column of `pantech
+images` lists the zones, and the `agent` column those for the Pantech agent. Some
+images take the agent but no dynamic IP; `vm create` refuses those before it
+orders anything.
+
 A VM using dynamic IP must be a standard VM (not in a VPC subnet) with the
 private network attached, a security group that allows nothing from the private
 network's range, and the Pantech agent 0.5.0 or newer. `set` and `off` ask first

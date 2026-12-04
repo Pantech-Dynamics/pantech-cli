@@ -11,13 +11,14 @@ const imagesBody = `{"data":[
 {"id":"img_3","slug":"debian-12","name":"Debian","version":"12","zones":[]}
 ],"next_cursor":null}`
 
-func TestImagesShowWhereTheAgentRuns(t *testing.T) {
+func TestImagesShowWhereTheAgentAndDynamicIPAre(t *testing.T) {
 	f, srv := newFakeAPI(t)
 	f.on("GET /images", 200, `{"data":[
-{"id":"img_1","slug":"ubuntu-24-04","name":"Ubuntu","version":"24.04 LTS","zones":["af-abj-1","af-abj-2"],"agent_supported":true,"agent_zones":["af-abj-1","af-abj-2"]},
-{"id":"img_2","slug":"windows-server-2025","name":"Windows Server","version":"2025","zones":["af-abj-1","af-abj-2"],"agent_supported":false,"agent_zones":["af-abj-1"]},
+{"id":"img_1","slug":"ubuntu-24-04","name":"Ubuntu","version":"24.04 LTS","zones":["af-abj-1","af-abj-2"],"agent_supported":true,"agent_zones":["af-abj-1","af-abj-2"],"dynamic_ip_zones":["af-abj-1","af-abj-2"]},
+{"id":"img_2","slug":"windows-server-2025","name":"Windows Server","version":"2025","zones":["af-abj-1","af-abj-2"],"agent_supported":false,"agent_zones":["af-abj-1"],"dynamic_ip_zones":["af-abj-1"]},
 {"id":"img_3","slug":"debian-12","name":"Debian","version":"12","zones":["af-abj-1"],"agent_supported":false,"agent_zones":[]},
-{"id":"img_4","slug":"ubuntu-26-04","name":"Ubuntu","version":"26.04 LTS","zones":["af-abj-2"],"agent_supported":true}
+{"id":"img_4","slug":"ubuntu-26-04","name":"Ubuntu","version":"26.04 LTS","zones":["af-abj-2"],"agent_supported":true},
+{"id":"img_5","slug":"rocky-8","name":"Rocky Linux","version":"8","zones":["af-abj-2"],"agent_supported":true,"agent_zones":["af-abj-2"],"dynamic_ip_zones":[]}
 ],"next_cursor":null}`)
 	r := run(t, srv, "", "images")
 	if r.err != nil {
@@ -35,9 +36,17 @@ func TestImagesShowWhereTheAgentRuns(t *testing.T) {
 	if d := lines["debian-12"]; !strings.HasSuffix(strings.TrimSpace(d), "—") {
 		t.Errorf("debian agent column: %q", d)
 	}
-	// An older API without agent_zones: agent_supported means every zone.
-	if u := lines["ubuntu-26-04"]; strings.Count(u, "af-abj-2") != 2 {
-		t.Errorf("ubuntu-26-04 agent column: %q", u)
+	// An older API without agent_zones: agent_supported means every zone, and
+	// the dynamic IP is where the agent is.
+	if u := lines["ubuntu-26-04"]; strings.Count(u, "af-abj-2") != 3 {
+		t.Errorf("ubuntu-26-04 agent and dynamic ip columns: %q", u)
+	}
+	// The agent and no dynamic IP.
+	if r := lines["rocky-8"]; strings.Count(r, "af-abj-2") != 2 || !strings.HasSuffix(strings.TrimSpace(r), "—") {
+		t.Errorf("rocky-8 agent and dynamic ip columns: %q", r)
+	}
+	if !strings.Contains(strings.ToLower(r.stdout), "dynamic ip") {
+		t.Errorf("no dynamic ip column:\n%s", r.stdout)
 	}
 }
 

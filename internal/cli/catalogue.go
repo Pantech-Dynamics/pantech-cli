@@ -62,8 +62,10 @@ func newImagesCmd(a *app) *cobra.Command {
 its snapshots and backups encrypted at rest, each VM with its own key; it is
 listed only once encrypted VMs are enabled for your organization.
 
-The agent column lists the zones where a VM from the image can have the agent
-and a dynamic IP (--dynamic-ip on "pantech vm create"); "—" means none.`,
+The agent column lists the zones where a VM from the image can have the Pantech
+agent, and the dynamic ip column those where it can also have a dynamic IP
+(--dynamic-ip on "pantech vm create"); "—" means none. Some images can have the
+agent and no dynamic IP.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -83,13 +85,16 @@ and a dynamic IP (--dynamic-ip on "pantech vm create"); "—" means none.`,
 				if img.Encrypted {
 					encrypted = "yes"
 				}
-				agent := a.out.Dim("—")
-				if zones := img.AgentZoneList(); len(zones) > 0 {
-					agent = strings.Join(zones, ", ")
+				zones := func(in []string) string {
+					if len(in) == 0 {
+						return a.out.Dim("—")
+					}
+					return strings.Join(in, ", ")
 				}
-				rows[i] = []string{img.Slug, img.Name + " " + img.Version, encrypted, a.out.Dim(strings.Join(img.Zones, ", ")), agent}
+				rows[i] = []string{img.Slug, img.Name + " " + img.Version, encrypted, a.out.Dim(strings.Join(img.Zones, ", ")),
+					zones(img.AgentZoneList()), zones(img.DynamicIPZoneList())}
 			}
-			a.out.Table([]string{"image", "name", "encrypted", "zones", "agent"}, rows)
+			a.out.Table([]string{"image", "name", "encrypted", "zones", "agent", "dynamic ip"}, rows)
 			a.out.Summary(count(len(images), "image"))
 			return nil
 		},

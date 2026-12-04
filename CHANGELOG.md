@@ -9,11 +9,24 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+## v0.17.0 — 2026-12-04
+
 ### Added
 
-- `pantech images` has an **agent** column: the zones where a VM from the
-  image can have the agent and a dynamic IP (`--dynamic-ip`). Windows Server
-  lists only the zones where it sets the agent up on first boot.
+- `pantech vm sizing <vm>` (`pantech instances sizing`): what a VM costs a month and so far this billing period, how much of its
+  plan it uses, and whether the plan is the right size, too small or too big, with a better-fitting plan, its price
+  and how to get there.
+- `pantech vm activity <vm>` (`pantech instances activity`): what uses a VM right now: CPU, memory, disk, network and
+  the busiest programs by name.
+- `pantech images` has an **agent** column, the zones where a VM from the image can have the Pantech agent, and a
+  **dynamic ip** column, the zones where it can also have a dynamic IP (`--dynamic-ip`). Windows Server lists only the
+  zones where it sets the agent up on first boot. Fewer images offer a dynamic IP than run the agent: Ubuntu 24.04 and
+  26.04, Debian 12, Rocky Linux 9 and Windows Server. `--json` has `agent_supported`, `agent_zones` and `dynamic_ip_zones`.
+
+### Changed
+
+- `pantech vm create --dynamic-ip` refuses an image that cannot have a dynamic IP in the VM's zone before it orders
+  anything, and says where to find one that can.
 
 ## v0.16.0 — 2026-12-01
 

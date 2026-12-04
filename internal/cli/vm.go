@@ -38,6 +38,8 @@ func newVMCmd(a *app) *cobra.Command {
 		newVMPrivateNetworkCmd(a),
 		newVMDynamicIPCmd(a),
 		newVMAccessCmd(a),
+		newVMSizingCmd(a),
+		newVMActivityCmd(a),
 		newOrdersCmd(a, "/instance-orders", "VM"),
 	)
 	return cmd
@@ -238,7 +240,7 @@ enabled per organization on request.
 (every_12_hours +60%, daily +50%, weekly +40%, monthly +30%). It applies to
 standard VMs only and requires --security-group pointing at a group that allows
 nothing from the private network's range. The image must list the VM's zone
-under "agent" in "pantech images".`,
+under "dynamic ip" in "pantech images".`,
 		Example: `  pantech vm create --name web-1 --plan starter --image ubuntu-24-04 --ssh-key deploy
   pantech vm create --name vault-1 --plan starter --image ubuntu-24-04 --encrypted --ssh-key deploy
   pantech vm create --name edge-1 --plan starter --image ubuntu-24-04 --ssh-key deploy --security-group locked --dynamic-ip weekly`,
@@ -279,6 +281,11 @@ under "agent" in "pantech images".`,
 					return err
 				}
 				image = slug
+			}
+			if dynamicIP != "" {
+				if err := checkDynamicIPImage(cmd, c, image, region); err != nil {
+					return err
+				}
 			}
 			body := map[string]any{"name": name, "plan_slug": plan, "image_slug": image}
 			id, err := resolveSSHKey(cmd, c, sshKey)

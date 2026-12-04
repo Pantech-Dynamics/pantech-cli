@@ -48,7 +48,7 @@ so it stops working everywhere. `--keep-key` only forgets it. A key in
 
 ```
 pantech auth login | logout | status
-pantech vm list | get | create | start | stop | reboot | delete | ssh | change-ssh-key | access    (alias: instances)
+pantech vm list | get | create | start | stop | reboot | delete | ssh | change-ssh-key | access | sizing | activity    (alias: instances)
 pantech vm private-network attach | detach
 pantech vm dynamic-ip get | set | rotate | off
 pantech vm orders list | get
@@ -188,6 +188,11 @@ pantech vm dynamic-ip rotate edge-1
 pantech vm dynamic-ip off edge-1
 ```
 
+The image decides where a VM can have one: the `dynamic ip` column of `pantech
+images` lists the zones, and the `agent` column those for the Pantech agent. Some
+images take the agent but no dynamic IP; `vm create` refuses those before it
+orders anything.
+
 A VM using dynamic IP must be a standard VM (not in a VPC subnet) with the
 private network attached, a security group that allows nothing from the private
 network's range, and the Pantech agent 0.5.0 or newer. `set` and `off` ask first
@@ -247,6 +252,29 @@ seven days, one row per address and port, the most frequent first, with each
 address's country and network when known. It is recorded from connection
 metadata on the host (addresses, ports and counts), never what a connection
 carried.
+
+### Cost, size and activity
+
+`pantech vm sizing <vm>` (or `pantech instances sizing <id>`) shows what a VM
+costs a month and so far this billing period (before VAT), how much of its CPU,
+memory and disk it uses, and whether its plan is the right size, too small or
+too big. When another plan fits better it shows that plan, its price and how to
+get there: resize the VM, or, for a smaller plan, create a new VM and move to
+it, because a VM's disk cannot shrink. `not enough data yet` means it cannot be
+judged: it has run for less than a day, or its memory is not measured.
+
+`pantech vm activity <vm>` shows what uses a VM right now: CPU, memory, disk,
+network, and the busiest programs of the last half hour by name. Start there
+when a VM is slow.
+
+```sh
+pantech vm sizing web-1
+pantech vm activity web-1
+# every VM that is on the wrong plan
+for id in $(pantech vm list -q); do echo "$id $(pantech vm sizing "$id" -q)"; done | grep too_
+```
+
+Both only read, with `--json` for the API's answer.
 
 ### Billing export
 

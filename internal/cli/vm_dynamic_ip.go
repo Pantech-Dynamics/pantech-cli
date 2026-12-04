@@ -468,7 +468,7 @@ func checkDynamicIPImage(cmd *cobra.Command, c *api.Client, slug, region string)
 	}
 	zones := images[i].DynamicIPZoneList()
 	if len(zones) == 0 {
-		return fmt.Errorf("%s cannot have a dynamic IP: choose an image with zones under \"dynamic ip\" in \"pantech images\", or leave out --dynamic-ip", slug)
+		return fmt.Errorf("image %s cannot have a dynamic IP: choose an image with zones under \"dynamic ip\" in \"pantech images\", or leave out --dynamic-ip", slug)
 	}
 	regions, err := api.ListAll[api.Region](ctx(cmd), c, "/regions", nil)
 	if err != nil {
@@ -492,7 +492,7 @@ func checkDynamicIPImage(cmd *cobra.Command, c *api.Client, slug, region string)
 	if len(targets) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s can have a dynamic IP in %s only, and this VM goes to %s: choose an image that lists that zone under \"dynamic ip\" in \"pantech images\", or leave out --dynamic-ip",
+	return fmt.Errorf("image %s can have a dynamic IP in %s only, and this VM goes to %s: choose an image that lists that zone under \"dynamic ip\" in \"pantech images\", or leave out --dynamic-ip",
 		slug, strings.Join(zones, ", "), strings.Join(targets, " or "))
 }
 

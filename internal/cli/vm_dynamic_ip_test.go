@@ -516,7 +516,7 @@ func TestVMCreateWithDynamicIP(t *testing.T) {
 
 	t.Run("refuses an image that cannot have a dynamic IP in the VM's zone before ordering", func(t *testing.T) {
 		const images = `{"data":[
-{"id":"img_1","slug":"rocky-linux-8","name":"Rocky Linux","version":"8","zones":["af-abj-1","af-abj-2"],"agent_supported":true,"agent_zones":["af-abj-1","af-abj-2"],"dynamic_ip_zones":[]},
+{"id":"img_1","slug":"rocky-8","name":"Rocky Linux","version":"8","zones":["af-abj-1","af-abj-2"],"agent_supported":true,"agent_zones":["af-abj-1","af-abj-2"],"dynamic_ip_zones":[]},
 {"id":"img_2","slug":"windows-server-2025","name":"Windows Server","version":"2025","zones":["af-abj-1","af-abj-2"],"agent_supported":false,"agent_zones":["af-abj-2"],"dynamic_ip_zones":["af-abj-2"]},
 {"id":"img_3","slug":"ubuntu-24-04","name":"Ubuntu","version":"24.04 LTS","zones":["af-abj-1"],"agent_supported":true,"agent_zones":["af-abj-1"],"dynamic_ip_zones":["af-abj-1"]},
 {"id":"img_4","slug":"debian-11","name":"Debian","version":"11","zones":["af-abj-1"],"agent_supported":false,"agent_zones":[]},
@@ -527,7 +527,7 @@ func TestVMCreateWithDynamicIP(t *testing.T) {
 			image, region, regions string
 			wantErr                string
 		}{
-			{image: "rocky-linux-8", regions: regions, wantErr: "rocky-linux-8 cannot have a dynamic IP"},
+			{image: "rocky-8", regions: regions, wantErr: "rocky-8 cannot have a dynamic IP"},
 			{image: "windows-server-2025", regions: regions, wantErr: "in af-abj-2 only, and this VM goes to af-abj-1"},
 			{image: "windows-server-2025", region: "af-abj", regions: regions, wantErr: "in af-abj-2 only"},
 			// An older API without dynamic_ip_zones: where the agent runs.

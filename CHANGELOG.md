@@ -18,6 +18,9 @@ release workflow refuses a tag that has no section here.
   and how to get there.
 - `pantech vm activity <vm>` (`pantech instances activity`): what uses a VM right now: CPU, memory, disk, network and
   the busiest programs by name.
+- `pantech images` has an **agent** column: the zones where a VM from the
+  image can have the agent. Windows Server lists only the zones where it sets
+  the agent up on first boot.
 
 ## v0.16.0 — 2026-12-01
 

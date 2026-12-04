@@ -19,8 +19,10 @@ plan it uses, and whether the plan is the right size, too small or too big.
 When another plan fits better, its price and how to get there are shown too.
 Prices are before VAT.
 
-It only reads: nothing about the VM changes. A VM that has run for less than a
-day has not been measured for long enough to be judged.`,
+It only reads: nothing about the VM changes. "Not enough data yet" means it
+cannot be judged: it has run for less than a day, its memory is not measured
+inside it, or there are no prices to compare right now. The line under it says
+which.`,
 		Example: `  pantech vm sizing web-1
   pantech instances sizing vm_123 --json
   pantech vm sizing web-1 -q       # only the verdict: right_size, too_small, too_big or not_enough_data`,
@@ -63,8 +65,7 @@ func sizingDetail(id string, s *api.InstanceSizing) output.Detail {
 		Subtitle: s.Reason,
 		Sections: [][]output.Pair{cost},
 	}
-	// Too little was measured to judge: figures from it would only mislead.
-	if u := s.Usage; s.Verdict != "not_enough_data" {
+	if u := s.Usage; u.WindowDays > 0 {
 		var use []output.Pair
 		if v := averageText(u.CPUAvgPercent, u.CPUP95Percent); v != "" {
 			use = append(use, output.Pair{"CPU", v})

@@ -97,6 +97,23 @@ func TestVMSizingNotEnoughData(t *testing.T) {
 	}
 }
 
+// A VM whose memory is not measured inside it cannot be judged, however long
+// it has run; what was measured is still shown.
+func TestVMSizingMemoryNotMeasured(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("GET /instances/vm_5/sizing", 200, `{"instance_id":"vm_5","plan":{"id":"plan_2","name":"Starter"},"monthly_price":{"amount_minor":1700000,"currency":"NGN"},"month_to_date":null,
+"usage":{"window_days":7,"cpu_avg_percent":12,"cpu_p95_percent":30,"memory_avg_percent":null,"memory_p95_percent":null,"disk_used_percent":null},
+"verdict":"not_enough_data","reason":"Its memory use is not measured yet.","suggestion":null,"source":"measured_by_platform","as_of":"2026-12-04T10:00:00Z"}`)
+	r := run(t, srv, "", "vm", "sizing", "vm_5")
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	wantAll(t, r.stdout, "not enough data yet", "Its memory use is not measured yet.", "12% on average", "over 7 days")
+	if strings.Contains(r.stdout, "Memory  ") {
+		t.Fatalf("shows memory nobody measured:\n%s", r.stdout)
+	}
+}
+
 func TestVMActivity(t *testing.T) {
 	f, srv := newFakeAPI(t)
 	f.on("GET /instances/vm_1/activity", 200, activityBusy)

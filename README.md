@@ -252,13 +252,15 @@ carried.
 
 `pantech vm sizing <vm>` (or `pantech instances sizing <id>`) shows what a VM
 costs a month and so far this billing period (before VAT), how much of its CPU,
-memory and disk it uses, and whether its plan is the right size, too small or too big. When
-another plan fits better it shows that plan, its price and how to get there:
-resize the VM, or, for a smaller plan, create a new VM and move to it, because
-a VM's disk cannot shrink. A VM needs a day of data before it is judged.
+memory and disk it uses, and whether its plan is the right size, too small or
+too big. When another plan fits better it shows that plan, its price and how to
+get there: resize the VM, or, for a smaller plan, create a new VM and move to
+it, because a VM's disk cannot shrink. `not enough data yet` means it cannot be
+judged: it has run for less than a day, or its memory is not measured.
 
 `pantech vm activity <vm>` shows what uses a VM right now: CPU, memory, disk,
-network, and the busiest programs of the last half hour by name. Start there when a VM is slow.
+network, and the busiest programs of the last half hour by name. Start there
+when a VM is slow.
 
 ```sh
 pantech vm sizing web-1

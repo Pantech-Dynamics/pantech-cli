@@ -333,7 +333,9 @@ since it was read, approve again after `pantech goals proposals list`. A
 change's monthly effect shows as **hidden** when it cannot be priced or you may
 not read billing (`billing:Read`); it is never shown as zero. A goal Pantech
 paused says "paused by Pantech": nothing of it runs and only Pantech support
-resumes it, though you can still reject its proposals or delete it. Access
+resumes it, though you can still reject its proposals or delete it. An
+organization may draft 5 goals a minute and 100 a day; past that `draft` says
+when to try again. Access
 policies use `goals:Read`, `goals:Create`, `goals:Update`, `goals:Delete` and
 `goals:Approve`.
 

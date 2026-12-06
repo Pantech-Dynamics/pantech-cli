@@ -51,7 +51,9 @@ type Problem struct {
 	Title     string `json:"title"`
 	Detail    string `json:"detail"`
 	RequestID string `json:"request_id"`
-	Errors    []struct {
+	// RetryAfter is the wait a 429 asked for (Retry-After), or 0.
+	RetryAfter time.Duration `json:"-"`
+	Errors     []struct {
 		Field   string `json:"field"`
 		Code    string `json:"code"`
 		Message string `json:"message"`
@@ -371,6 +373,9 @@ func (c *Client) send(ctx context.Context, method, target string, payload []byte
 	return out, nil
 }
 
+// maxRetryAfter is the longest Retry-After the client waits out by itself.
+const maxRetryAfter = 60 * time.Second
+
 // retryAfter decides whether to try again and how long to wait: network
 // errors, 429 (after Retry-After) and 500/503 (backing off 1s, 2s, 4s).
 func (c *Client) retryAfter(attempt int, res *Response, err error) (time.Duration, bool) {
@@ -382,6 +387,11 @@ func (c *Client) retryAfter(attempt int, res *Response, err error) (time.Duratio
 	case err != nil:
 		return backoff, true
 	case res.Status == http.StatusTooManyRequests:
+		// A wait longer than maxRetryAfter (a daily bound, such as goal
+		// drafts) is not slept through: the error says how long to wait.
+		if res.retryAfter > maxRetryAfter {
+			return 0, false
+		}
 		if res.retryAfter > 0 {
 			return res.retryAfter, true
 		}
@@ -430,6 +440,7 @@ func problemFrom(res *Response) error {
 		}
 	}
 	p.Status = res.Status
+	p.RetryAfter = res.retryAfter
 	return p
 }
 

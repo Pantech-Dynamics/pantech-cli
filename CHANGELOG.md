@@ -35,6 +35,9 @@ release workflow refuses a tag that has no section here.
 - A plan's estimate shows no public list price for the source cloud when Pantech's estimate for the same servers is
   not lower (`source_list_hidden_reason`), and no bill for it when Pantech's estimate in the bill's currency is not
   lower (`source_bill_hidden_reason`).
+- `pantech goals draft` past the organization's bound (5 drafts a minute, 100 a day) says "too many goal drafts" and
+  when to try again. A 429 whose `Retry-After` is longer than a minute is no longer waited out: the error says how
+  long to wait instead of the CLI sleeping for hours.
 - A confirmation question is cleaned of control characters before it is shown, like every other line that carries
   names from the API.
 

@@ -3,6 +3,7 @@ package cli
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -148,6 +149,19 @@ func TestGoalsDraftPlannerUnavailable(t *testing.T) {
 	r := run(t, srv, "", "goals", "draft", "anything")
 	if r.err == nil || !strings.Contains(r.err.Error(), "pantech goals create --help") {
 		t.Fatalf("err %v", r.err)
+	}
+}
+
+func TestGoalsDraftRateLimited(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.onWithHeader("POST /goals/draft", 429, `{"status":429,"code":"RATE_LIMITED","detail":"The organization drafted 100 goals today."}`, map[string]string{"Retry-After": "7200"})
+	start := time.Now()
+	r := run(t, srv, "", "goals", "draft", "stop idle VMs")
+	if r.err == nil || !strings.Contains(r.err.Error(), "Too many goal drafts") || !strings.Contains(r.err.Error(), "Try again in 2 h") {
+		t.Fatalf("err %v", r.err)
+	}
+	if n := len(f.sent("POST", "/goals/draft")); n != 1 || time.Since(start) > 10*time.Second {
+		t.Fatalf("%d drafts sent in %v: a wait of hours is reported, not slept through", n, time.Since(start))
 	}
 }
 

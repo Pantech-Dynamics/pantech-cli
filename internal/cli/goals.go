@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -74,6 +75,10 @@ func goalsError(err error) error {
 	switch {
 	case api.IsCode(err, "GOALS_UNAVAILABLE"):
 		return fmt.Errorf("%w\nGoals are not available right now. Try again later.", err)
+	case api.IsCode(err, "RATE_LIMITED"):
+		return fmt.Errorf("%w\nToo many requests. Try again %s.", err, retryText(err))
+	case api.IsCode(err, "INSUFFICIENT_SCOPE"):
+		return fmt.Errorf("%w\nThis key lacks the scope this needs; an AI app's key also needs its delete scope to approve a delete.", err)
 	case api.IsCode(err, "GOAL_PLANNER_UNAVAILABLE"):
 		return fmt.Errorf("%w\nDrafting from a sentence is not available right now; everything else about goals works.\nChoose a kind and fill in its fields: pantech goals create --help", err)
 	case api.IsCode(err, "GOAL_DRAFT_INVALID"):
@@ -96,6 +101,22 @@ func goalsError(err error) error {
 		return fmt.Errorf("%w\nThis proposal is advice: create the new VM yourself if you want it, or dismiss it with pantech goals proposals reject.", err)
 	}
 	return err
+}
+
+// retryText says when to try again after a 429: "in 42 s", "in 3 h".
+func retryText(err error) string {
+	var p *api.Problem
+	if !errors.As(err, &p) || p.RetryAfter <= 0 {
+		return "later"
+	}
+	switch d := p.RetryAfter; {
+	case d < time.Minute:
+		return fmt.Sprintf("in %d s", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("in %d min", int((d+time.Minute-1)/time.Minute))
+	default:
+		return fmt.Sprintf("in %d h", int((d+time.Hour-1)/time.Hour))
+	}
 }
 
 func kindText(k string) string {
@@ -445,6 +466,9 @@ must fit a kind exactly and name only your VMs.`,
 				Method: http.MethodPost, Path: "/goals/draft", NoIdempotencyKey: true,
 				Body: map[string]string{"sentence": sentence},
 			}, &d)
+			if api.IsCode(err, "RATE_LIMITED") {
+				return fmt.Errorf("%w\nToo many goal drafts: your organization may draft 5 goals a minute and 100 a day. Try again %s,\nor choose a kind and fill in its fields: pantech goals create --help", err, retryText(err))
+			}
 			if err != nil {
 				return goalsError(err)
 			}

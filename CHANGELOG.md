@@ -20,7 +20,8 @@ release workflow refuses a tag that has no section here.
 - `pantech goals list | get | create | update | delete | draft`: say what you want (stop VMs on a schedule,
   right-size, stop idle VMs, remove old storage) and Pantech proposes the changes. `draft` turns one sentence into a
   goal and creates nothing (it prints the create command, or creates it with `--create`). Letting a goal run changes
-  without asking (`--approval-mode allow_low_risk | allow_all`) asks first unless `--yes`.
+  without asking (`--approval-mode allow_low_risk | allow_all`) asks first unless `--yes`. A goal Pantech paused says so,
+  and only Pantech support resumes it.
 - `pantech goals proposals list | approve | reject`: see a goal's proposed changes with their monthly effect and risk,
   and decide on them one at a time. `approve` reads the proposal's version unless `--version` is given, shows the
   change and asks before it runs unless `--yes`; advice (`new_instance`) is dismissed with `reject`.

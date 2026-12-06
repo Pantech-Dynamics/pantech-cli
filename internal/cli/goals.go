@@ -82,6 +82,8 @@ func goalsError(err error) error {
 		return fmt.Errorf("%w\nDelete a goal first: pantech goals list", err)
 	case api.IsCode(err, "GOAL_MODE_CREATOR_ONLY"):
 		return fmt.Errorf("%w\nOnly the goal's creator can let it run changes without asking; anyone may set it back to ask_every_change.", err)
+	case api.IsCode(err, "GOAL_PAUSED_BY_PANTECH"):
+		return fmt.Errorf("%w\nPantech paused this goal; only Pantech support can resume it.", err)
 	case api.IsCode(err, "PROPOSAL_STALE"):
 		return fmt.Errorf("%w\nThe resource or the proposal changed since you read it. Read the proposals again: pantech goals proposals list <goal>", err)
 	case api.IsCode(err, "PROPOSAL_EXPIRED"):
@@ -131,6 +133,8 @@ func pausedText(g *api.Goal) string {
 		return "paused: its creator left the organization"
 	case "creator_lacks_permission":
 		return "paused: its creator may no longer " + output.Or(g.PausedAction)
+	case "paused_by_pantech":
+		return "paused by Pantech: only Pantech support resumes it"
 	}
 	return *g.PausedReason
 }

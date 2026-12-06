@@ -269,3 +269,18 @@ func TestGoalProposalsReject(t *testing.T) {
 	}
 	wantAll(t, r.stderr, "Rejected gprop_2")
 }
+
+func TestGoalsPausedByPantech(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	paused := strings.Replace(goalJSON, `"status":"active","paused_reason":null`, `"status":"paused","paused_reason":"paused_by_pantech"`, 1)
+	f.on("GET /goals/goal_1", 200, paused)
+	f.on("PATCH /goals/goal_1", 409, `{"status":409,"code":"GOAL_PAUSED_BY_PANTECH","detail":"Pantech paused this goal."}`)
+	r := run(t, srv, "", "goals", "get", "goal_1")
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	wantAll(t, r.stdout, "paused by Pantech")
+	if r := run(t, srv, "", "goals", "update", "goal_1", "--resume"); r.err == nil || !strings.Contains(r.err.Error(), "only Pantech support") {
+		t.Fatalf("err %v", r.err)
+	}
+}

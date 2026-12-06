@@ -164,6 +164,15 @@ func findProposal(cmd *cobra.Command, c *api.Client, goalRef, proposalID string)
 	return nil, fmt.Errorf("no goal proposal %s in your goals\nSee: pantech goals proposals list <goal>", proposalID)
 }
 
+// checkProposalID refuses anything but a proposal id before a write, so a
+// path segment such as ".." can never reach the URL.
+func checkProposalID(cmd *cobra.Command, id string) error {
+	if !strings.HasPrefix(id, "gprop_") || strings.ContainsAny(id, "/\\?#%") || strings.Contains(id, "..") {
+		return &usageError{fmt.Errorf("%q is not a proposal id (gprop_…)", id), cmd}
+	}
+	return nil
+}
+
 func newGoalProposalsApproveCmd(a *app) *cobra.Command {
 	var version int
 	var goal string
@@ -183,8 +192,8 @@ reject its proposals or delete it.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
-			if !strings.HasPrefix(id, "gprop_") {
-				return &usageError{fmt.Errorf("%q is not a proposal id (gprop_…)", id), cmd}
+			if err := checkProposalID(cmd, id); err != nil {
+				return err
 			}
 			if cmd.Flags().Changed("version") && version < 1 {
 				return &usageError{errors.New("--version must be 1 or more"), cmd}
@@ -258,6 +267,9 @@ back sooner only when the resource itself changed.`,
 		Example: `  pantech goals proposals reject gprop_123`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkProposalID(cmd, args[0]); err != nil {
+				return err
+			}
 			c, err := a.client()
 			if err != nil {
 				return err

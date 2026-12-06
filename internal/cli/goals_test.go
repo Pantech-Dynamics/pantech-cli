@@ -254,6 +254,13 @@ func TestGoalProposalsApproveRefusesAdviceAndStale(t *testing.T) {
 	if r := run(t, srv, "", "goals", "proposals", "approve", "goal_1"); r.err == nil || !IsUsage(r.err) {
 		t.Fatalf("err %v", r.err)
 	}
+	for _, bad := range []string{"..", "gprop_../../goals/goal_1", "gprop_1/x", "gprop_1?x=1"} {
+		for _, verb := range []string{"approve", "reject"} {
+			if r := run(t, srv, "", "goals", "proposals", verb, bad, "--yes"); r.err == nil || !IsUsage(r.err) {
+				t.Fatalf("%s %q: err %v", verb, bad, r.err)
+			}
+		}
+	}
 }
 
 func TestGoalProposalsReject(t *testing.T) {

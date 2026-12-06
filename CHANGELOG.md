@@ -24,14 +24,19 @@ release workflow refuses a tag that has no section here.
   and only Pantech support resumes it.
 - `pantech goals proposals list | approve | reject`: see a goal's proposed changes with their monthly effect and risk,
   and decide on them one at a time. `approve` reads the proposal's version unless `--version` is given, shows the
-  change and asks before it runs unless `--yes`; advice (`new_instance`) is dismissed with `reject`.
+  change and asks before it runs unless `--yes`; advice (`new_instance`) is dismissed with `reject`. A monthly effect
+  you may not see (no `billing:Read`) shows as **hidden**, never as zero. Approving a proposal of a goal Pantech paused
+  (`GOAL_PAUSED_BY_PANTECH`) or one that changed meanwhile (`CONFLICT`) says what to do next.
 - `pantech vm sizing` shows the **idle** verdict (almost nothing done for a week; nothing is stopped for you) and
   marks advice our sizing partner's recommendation produced or agreed with as **partner recommendation**.
 
 ### Changed
 
 - A plan's estimate shows no public list price for the source cloud when Pantech's estimate for the same servers is
-  not lower (`source_list_hidden_reason`).
+  not lower (`source_list_hidden_reason`), and no bill for it when Pantech's estimate in the bill's currency is not
+  lower (`source_bill_hidden_reason`).
+- A confirmation question is cleaned of control characters before it is shown, like every other line that carries
+  names from the API.
 
 ## v0.17.0 — 2026-12-04
 

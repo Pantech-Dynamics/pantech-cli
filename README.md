@@ -329,7 +329,11 @@ pantech goals proposals reject gprop_456      # dismisses it, and advice (new_in
 change and asks before it runs (`--yes` skips the question). It needs
 `goals:Approve` and the change's own permission, such as `instances:Stop`. A
 proposal is decided once and expires after 24 hours; if the resource changed
-since it was read, approve again after `pantech goals proposals list`. Access
+since it was read, approve again after `pantech goals proposals list`. A
+change's monthly effect shows as **hidden** when it cannot be priced or you may
+not read billing (`billing:Read`); it is never shown as zero. A goal Pantech
+paused says "paused by Pantech": nothing of it runs and only Pantech support
+resumes it, though you can still reject its proposals or delete it. Access
 policies use `goals:Read`, `goals:Create`, `goals:Update`, `goals:Delete` and
 `goals:Approve`.
 

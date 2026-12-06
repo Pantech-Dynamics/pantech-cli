@@ -83,7 +83,9 @@ func goalsError(err error) error {
 	case api.IsCode(err, "GOAL_MODE_CREATOR_ONLY"):
 		return fmt.Errorf("%w\nOnly the goal's creator can let it run changes without asking; anyone may set it back to ask_every_change.", err)
 	case api.IsCode(err, "GOAL_PAUSED_BY_PANTECH"):
-		return fmt.Errorf("%w\nPantech paused this goal; only Pantech support can resume it.", err)
+		return fmt.Errorf("%w\nPantech paused this goal, so nothing of it runs; only Pantech support can resume it.\nYou can still reject its proposals or delete the goal.", err)
+	case api.IsCode(err, "CONFLICT"):
+		return fmt.Errorf("%w\nIt changed while this was asked for. Read it again: pantech goals proposals list <goal>", err)
 	case api.IsCode(err, "PROPOSAL_STALE"):
 		return fmt.Errorf("%w\nThe resource or the proposal changed since you read it. Read the proposals again: pantech goals proposals list <goal>", err)
 	case api.IsCode(err, "PROPOSAL_EXPIRED"):
@@ -137,6 +139,10 @@ func pausedText(g *api.Goal) string {
 		return "paused by Pantech: only Pantech support resumes it"
 	}
 	return *g.PausedReason
+}
+
+func pausedByPantech(g *api.Goal) bool {
+	return g.PausedReason != nil && *g.PausedReason == "paused_by_pantech"
 }
 
 // targetText says what a template covers in a few words.
@@ -203,7 +209,9 @@ func goalDetail(out *output.Printer, g *api.Goal) output.Detail {
 		},
 		Next: [][2]string{{"See its proposals", "pantech goals proposals list " + g.ID}},
 	}
-	if g.Status == "paused" {
+	// A goal Pantech paused is resumed only by Pantech support: its state
+	// says so, and no resume command is offered.
+	if g.Status == "paused" && !pausedByPantech(g) {
 		d.Next = append(d.Next, [2]string{"Resume it", "pantech goals update " + g.ID + " --resume"})
 	}
 	return d
@@ -230,7 +238,11 @@ func newGoalsListCmd(a *app) *cobra.Command {
 			rows := make([][]string, len(goals))
 			for i := range goals {
 				g := &goals[i]
-				rows[i] = []string{g.Name, a.out.Dim(g.ID), g.Kind, a.out.State(g.Status), g.ApprovalMode, output.Ago(g.CreatedAt)}
+				status := a.out.State(g.Status)
+				if pausedByPantech(g) {
+					status += a.out.Dim(" by Pantech")
+				}
+				rows[i] = []string{g.Name, a.out.Dim(g.ID), g.Kind, status, g.ApprovalMode, output.Ago(g.CreatedAt)}
 			}
 			a.out.Table([]string{"name", "id", "kind", "status", "approval", "created"}, rows)
 			a.out.Summary(count(len(goals), "goal"))
@@ -527,7 +539,8 @@ func newGoalsUpdateCmd(a *app) *cobra.Command {
 		Long: `Pause (--pause) or resume (--resume) a goal, or change its --approval-mode.
 Only the goal's creator can let it run changes without asking, since those
 changes run as them (you are asked first); anyone who may update it can set
-it back to ask_every_change.`,
+it back to ask_every_change. A goal Pantech paused is resumed only by Pantech
+support.`,
 		Example: `  pantech goals update "Dev VMs at night" --pause
   pantech goals update goal_123 --approval-mode allow_low_risk`,
 		Args: cobra.ExactArgs(1),

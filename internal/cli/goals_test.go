@@ -280,7 +280,53 @@ func TestGoalsPausedByPantech(t *testing.T) {
 		t.Fatal(r.err)
 	}
 	wantAll(t, r.stdout, "paused by Pantech")
-	if r := run(t, srv, "", "goals", "update", "goal_1", "--resume"); r.err == nil || !strings.Contains(r.err.Error(), "only Pantech support") {
+	if strings.Contains(r.stderr, "--resume") {
+		t.Fatalf("offered to resume a goal Pantech paused:\n%s", r.stderr)
+	}
+	if r := run(t, srv, "", "goals", "update", "goal_1", "--resume"); r.err == nil || !strings.Contains(r.err.Error(), "only Pantech support") ||
+		!strings.Contains(r.err.Error(), "reject its proposals") {
+		t.Fatalf("err %v", r.err)
+	}
+
+	f.on("GET /goals", 200, `{"data":[`+paused+`],"next_cursor":null}`)
+	if r := run(t, srv, "", "goals", "list"); r.err != nil || !strings.Contains(r.stdout, "paused by Pantech") {
+		t.Fatalf("stdout %q, err %v", r.stdout, r.err)
+	}
+}
+
+func TestGoalProposalsApprovePausedByPantechAndConflict(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("POST /goal-proposals/gprop_1/approve", 409, `{"status":409,"code":"GOAL_PAUSED_BY_PANTECH","detail":"Pantech paused this proposal's goal."}`)
+	r := run(t, srv, "", "goals", "proposals", "approve", "gprop_1", "--version", "3", "--yes")
+	if r.err == nil || !strings.Contains(r.err.Error(), "only Pantech support") || !strings.Contains(r.err.Error(), "reject its proposals") {
+		t.Fatalf("err %v", r.err)
+	}
+	f.on("POST /goal-proposals/gprop_1/approve", 409, `{"status":409,"code":"CONFLICT","detail":"The proposal changed."}`)
+	r = run(t, srv, "", "goals", "proposals", "approve", "gprop_1", "--version", "3", "--yes")
+	if r.err == nil || !strings.Contains(r.err.Error(), "Read it again") {
+		t.Fatalf("err %v", r.err)
+	}
+	sent := f.sent("POST", "/goal-proposals/gprop_1/approve")
+	if len(sent) != 2 || sent[0].Header.Get("Idempotency-Key") == sent[1].Header.Get("Idempotency-Key") {
+		t.Fatalf("%d approvals; each needs its own Idempotency-Key", len(sent))
+	}
+}
+
+func TestGoalProposalsHiddenMonthlyEffect(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	hidden := strings.Replace(goalProposalOpen, `"monthly_effect":{"amount_minor":-850000,"currency":"NGN"}`, `"monthly_effect":null`, 1)
+	f.on("GET /goals/goal_1/proposals", 200, `{"data":[`+hidden+`],"next_cursor":null}`)
+	f.on("GET /goals", 200, `{"data":[`+goalJSON+`],"next_cursor":null}`)
+	r := run(t, srv, "", "goals", "proposals", "list", "goal_1")
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	wantAll(t, r.stdout, "hidden")
+	if strings.Contains(r.stdout, "no change") || strings.Contains(r.stdout, "0.00") {
+		t.Fatalf("a hidden effect shown as zero:\n%s", r.stdout)
+	}
+	r = run(t, srv, "", "goals", "proposals", "approve", "gprop_1")
+	if r.err == nil || !strings.Contains(r.err.Error(), "monthly effect hidden") {
 		t.Fatalf("err %v", r.err)
 	}
 }

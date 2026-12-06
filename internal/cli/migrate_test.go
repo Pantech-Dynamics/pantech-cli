@@ -713,6 +713,12 @@ func TestEstimatePairsTwoFigures(t *testing.T) {
 			not:  []string{"public on-demand"},
 		},
 		{
+			name: "the bill read but hidden where Pantech is not cheaper",
+			e:    api.MigrationEstimate{Currency: "USD", PantechPriced: true, PantechMonthlyMinor: i64(45000), SourceKnown: true, SourceCurrency: &usd, SourceMonths: 3, SourceBillHiddenReason: &notCheaper},
+			want: []string{"Now on your cloud: —", "Same size on Pantech: USD 450.00"},
+			not:  []string{"your bill", "unknown"},
+		},
+		{
 			name: "no bill, a server unpriced, Pantech not fully priced",
 			e:    api.MigrationEstimate{Currency: "USD", SourceListServers: 3, SourceListUnpriced: 1},
 			want: []string{"Now on your cloud: unknown: 1 server of 3 with no public price", "Same size on Pantech: could not price all of it"},

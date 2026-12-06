@@ -54,11 +54,13 @@ func changeText(c string) string {
 	return c
 }
 
-// effectText is what a change does to a month's bill.
+// effectText is what a change does to a month's bill. Nil is hidden: the
+// change cannot be priced, or the key's member may not read billing
+// (billing:Read). It is never shown as no change.
 func effectText(m *api.Money) string {
 	switch {
 	case m == nil:
-		return "—"
+		return "hidden"
 	case m.AmountMinor < 0:
 		return money(-m.AmountMinor, m.Currency) + " less"
 	case m.AmountMinor > 0:
@@ -172,7 +174,9 @@ func newGoalProposalsApproveCmd(a *app) *cobra.Command {
 through the resource's own operation, as you. Without --version the proposal
 is read first (from --goal, or from every goal) and shown, and you are asked
 to go ahead unless --yes. If the resource or the proposal changed since it was
-read, the approval is refused (PROPOSAL_STALE): read the proposals again.`,
+read, the approval is refused (PROPOSAL_STALE): read the proposals again.
+A goal Pantech paused runs nothing (GOAL_PAUSED_BY_PANTECH): you can still
+reject its proposals or delete it.`,
 		Example: `  pantech goals proposals approve gprop_123
   pantech goals proposals approve gprop_123 --goal "Dev VMs at night"
   pantech goals proposals approve gprop_123 --version 3 --yes`,
@@ -202,7 +206,11 @@ read, the approval is refused (PROPOSAL_STALE): read the proposals again.`,
 					return fmt.Errorf("proposal %s is %s and cannot be approved", id, p.State)
 				}
 				version = p.Version
-				question = fmt.Sprintf("Approve %s (%s a month, %s risk)? It runs at once, as you.", proposalChange(p), effectText(p.MonthlyEffect), p.Risk)
+				effect := effectText(p.MonthlyEffect) + " a month"
+				if p.MonthlyEffect == nil {
+					effect = "monthly effect hidden"
+				}
+				question = fmt.Sprintf("Approve %s (%s, %s risk)? It runs at once, as you.", proposalChange(p), effect, p.Risk)
 			}
 			if err := a.confirm(question); err != nil {
 				return err
@@ -244,8 +252,9 @@ func newGoalProposalsRejectCmd(a *app) *cobra.Command {
 		Use:   "reject <proposal id>",
 		Short: "Close a proposal without running it (advice is dismissed this way)",
 		Long: `Close an open proposal without running it. The same change for the same
-resource is not proposed again until the resource changes, or a week has
-passed.`,
+resource is not proposed again that week; a stop or a resize is proposed at
+most once a week for a VM, whatever it does meanwhile, and other changes come
+back sooner only when the resource itself changed.`,
 		Example: `  pantech goals proposals reject gprop_123`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

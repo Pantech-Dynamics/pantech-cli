@@ -1304,7 +1304,7 @@ func estimatePairs(out *output.Printer, e *api.MigrationEstimate, cloud string) 
 		now = money(*e.SourceMonthlyMinor, cur) + out.Dim(fmt.Sprintf(" a month (your bill, average of %s%s)", count(e.SourceMonths, "month"), scope))
 	case e.SourceListPriced && e.SourceListMonthlyMinor != nil:
 		now = "about " + money(*e.SourceListMonthlyMinor, "USD") + out.Dim(fmt.Sprintf(" a month for %s at public on-demand prices", count(e.SourceListServers, "server")))
-	case e.SourceListHiddenReason != nil:
+	case e.SourceListHiddenReason != nil || e.SourceBillHiddenReason != nil:
 		now = "—"
 	case e.SourceListUnpriced > 0:
 		now = fmt.Sprintf("unknown: %s of %d with no public price", count(e.SourceListUnpriced, "server"), e.SourceListServers)

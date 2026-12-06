@@ -215,7 +215,9 @@ func (a *app) confirm(question string) error {
 	if !output.Interactive() {
 		return errors.New(question + " Pass --yes to go ahead without asking.")
 	}
-	fmt.Fprintf(os.Stderr, "%s [y/N] ", question)
+	// A question can carry names from the API (a proposal's resource):
+	// cleaned, so they cannot steer the terminal while it asks.
+	fmt.Fprintf(os.Stderr, "%s [y/N] ", output.Clean(question))
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	switch strings.ToLower(strings.TrimSpace(line)) {
 	case "y", "yes":

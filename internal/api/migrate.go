@@ -293,6 +293,11 @@ type MigrationEstimate struct {
 	// found but is not given, because Pantech's estimate for the same
 	// servers is not lower; nil when nothing was hidden.
 	SourceListHiddenReason *string `json:"source_list_hidden_reason"`
+	// SourceBillHiddenReason is pantech_not_cheaper when the source's bill
+	// was read but is not given, because Pantech's estimate in the bill's
+	// currency is not lower; then SourceMonthlyMinor is nil. Nil when
+	// nothing was hidden.
+	SourceBillHiddenReason *string `json:"source_bill_hidden_reason"`
 }
 
 type MigrationSummary struct {

@@ -164,6 +164,9 @@ type Request struct {
 	// by Idempotency-Key (creating or deleting an SSH key): a retry after a
 	// lost answer would act twice, or lose a generated private key.
 	NoRetry bool
+	// NoIdempotencyKey sends a write without an Idempotency-Key, for the
+	// few routes that make nothing and take none (drafting a goal).
+	NoIdempotencyKey bool
 	// Header adds headers to the request, such as If-Match, or an Accept
 	// for an answer that is not JSON. Authorization, Idempotency-Key and
 	// Content-Type are the client's own and cannot be replaced.
@@ -199,7 +202,7 @@ func (c *Client) Do(ctx context.Context, req Request, out any) (*Response, error
 		contentType = "application/json"
 	}
 	idempotencyKey := ""
-	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+	if req.Method != http.MethodGet && req.Method != http.MethodHead && !req.NoIdempotencyKey {
 		idempotencyKey = newUUID()
 	}
 

@@ -53,8 +53,9 @@ func newRoot(a *app) *cobra.Command {
 databases, managed Kubernetes, volumes, snapshots, networks, public IPs, load
 balancers, security groups, SSH keys, webhooks, DNS zones and domains, a
 private container registry, teams and access policies, TLS certificates,
-migrations from other clouds, billing exports and the catalogue, through the
-public API.
+migrations from other clouds, a map of what you run and what it costs, goals
+with changes for you to approve, billing exports and the catalogue, through
+the public API.
 
 Sign in with "pantech auth login". In CI, set PANTECH_API_KEY instead.`,
 		SilenceUsage:  true,
@@ -106,6 +107,8 @@ Sign in with "pantech auth login". In CI, set PANTECH_API_KEY instead.`,
 		newFunctionsCmd(a),
 		newIAMCmd(a),
 		newCertificatesCmd(a),
+		newMapCmd(a),
+		newGoalsCmd(a),
 		newBillingCmd(a),
 		newPlansCmd(a),
 		newImagesCmd(a),

@@ -66,7 +66,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer PAN_test" {
 		f.t.Errorf("%s: Authorization = %q", key, r.Header.Get("Authorization"))
 	}
-	if r.Method != http.MethodGet && r.Header.Get("Idempotency-Key") == "" {
+	switch noKey := key == "POST /goals/draft"; {
+	case noKey && r.Header.Get("Idempotency-Key") != "":
+		f.t.Errorf("%s: an Idempotency-Key on a write that takes none", key)
+	case !noKey && r.Method != http.MethodGet && r.Header.Get("Idempotency-Key") == "":
 		f.t.Errorf("%s: a write without an Idempotency-Key", key)
 	}
 	if !ok {

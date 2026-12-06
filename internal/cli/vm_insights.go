@@ -22,10 +22,13 @@ Prices are before VAT.
 It only reads: nothing about the VM changes. "Not enough data yet" means it
 cannot be judged: it has run for less than a day, its memory is not measured
 inside it, or there are no prices to compare right now. The line under it says
-which.`,
+which. "Idle" means it has done almost nothing for a week: no plan is
+suggested, and nothing is ever stopped for you. "Partner recommendation" marks
+advice our sizing partner's recommendation produced or agreed with; the advice
+only ever names Pantech plans.`,
 		Example: `  pantech vm sizing web-1
   pantech instances sizing vm_123 --json
-  pantech vm sizing web-1 -q       # only the verdict: right_size, too_small, too_big or not_enough_data`,
+  pantech vm sizing web-1 -q       # only the verdict: right_size, too_small, too_big, not_enough_data or idle`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
@@ -65,6 +68,9 @@ func sizingDetail(id string, s *api.InstanceSizing) output.Detail {
 		Subtitle: s.Reason,
 		Sections: [][]output.Pair{cost},
 	}
+	if s.PartnerRecommendation {
+		d.Sections[0] = append(d.Sections[0], output.Pair{"Advice", "partner recommendation"})
+	}
 	if u := s.Usage; u.WindowDays > 0 {
 		var use []output.Pair
 		if v := averageText(u.CPUAvgPercent, u.CPUP95Percent); v != "" {
@@ -89,8 +95,11 @@ func sizingDetail(id string, s *api.InstanceSizing) output.Detail {
 		})
 		d.Next = [][2]string{{"Read how", "https://docs.pantechdynamics.com/compute/right-size"}}
 	}
-	if s.Verdict == "too_small" {
+	switch s.Verdict {
+	case "too_small":
 		d.Next = append(d.Next, [2]string{"See what uses it", "pantech vm activity " + id})
+	case "idle":
+		d.Next = append(d.Next, [2]string{"If you do not need it", "pantech vm stop " + id})
 	}
 	if s.AsOf != nil {
 		d.Sections = append(d.Sections, []output.Pair{{"As of", output.When(s.AsOf)}})
@@ -165,6 +174,8 @@ func verdictText(v string) string {
 		return "too big"
 	case "not_enough_data":
 		return "not enough data yet"
+	case "idle":
+		return "idle"
 	}
 	return v
 }

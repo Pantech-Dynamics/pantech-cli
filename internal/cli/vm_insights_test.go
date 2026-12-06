@@ -169,3 +169,31 @@ func TestVMInsightsErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestVMSizingIdleWithPartnerRecommendation(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("GET /instances/vm_5/sizing", 200, `{"instance_id":"vm_5","plan":{"id":"plan_2","name":"Starter"},"monthly_price":{"amount_minor":1700000,"currency":"NGN"},"month_to_date":null,
+"usage":{"window_days":7,"cpu_avg_percent":0.4,"cpu_p95_percent":1.1,"memory_avg_percent":9,"memory_p95_percent":10,"disk_used_percent":12},
+"verdict":"idle","reason":"It has done almost nothing for a week.","partner_recommendation":true,"suggestion":null,"source":"measured_in_vm","as_of":"2026-12-04T10:00:00Z"}`)
+	r := run(t, srv, "", "vm", "sizing", "vm_5")
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	wantAll(t, r.stdout, "idle", "It has done almost nothing for a week.", "Advice", "partner recommendation")
+	wantAll(t, r.stderr, "pantech vm stop vm_5")
+	if r := run(t, srv, "", "vm", "sizing", "vm_5", "-q"); r.err != nil || r.stdout != "idle\n" {
+		t.Fatalf("stdout %q, err %v", r.stdout, r.err)
+	}
+}
+
+func TestVMSizingWithoutPartnerRecommendation(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("GET /instances/vm_1/sizing", 200, sizingTooBig)
+	r := run(t, srv, "", "vm", "sizing", "vm_1")
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	if strings.Contains(r.stdout, "partner") {
+		t.Fatalf("shows a partner recommendation:\n%s", r.stdout)
+	}
+}

@@ -9,6 +9,29 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+## v0.18.0 — 2026-12-06
+
+### Added
+
+- `pantech map` (`pantech resource-map`): everything your organization runs, grouped by kind, with what each has cost
+  this month so far (before VAT) and the connections between them, configured or measured (traffic between your own
+  VMs over the last 24 hours, with the bytes each way). `--kind` shows one kind and its connections. When a kind could
+  not be read in time, the map shows the rest and warns which kinds are missing.
+- `pantech goals list | get | create | update | delete | draft`: say what you want (stop VMs on a schedule,
+  right-size, stop idle VMs, remove old storage) and Pantech proposes the changes. `draft` turns one sentence into a
+  goal and creates nothing (it prints the create command, or creates it with `--create`). Letting a goal run changes
+  without asking (`--approval-mode allow_low_risk | allow_all`) asks first unless `--yes`.
+- `pantech goals proposals list | approve | reject`: see a goal's proposed changes with their monthly effect and risk,
+  and decide on them one at a time. `approve` reads the proposal's version unless `--version` is given, shows the
+  change and asks before it runs unless `--yes`; advice (`new_instance`) is dismissed with `reject`.
+- `pantech vm sizing` shows the **idle** verdict (almost nothing done for a week; nothing is stopped for you) and
+  marks advice our sizing partner's recommendation produced or agreed with as **partner recommendation**.
+
+### Changed
+
+- A plan's estimate shows no public list price for the source cloud when Pantech's estimate for the same servers is
+  not lower (`source_list_hidden_reason`).
+
 ## v0.17.0 — 2026-12-04
 
 ### Added

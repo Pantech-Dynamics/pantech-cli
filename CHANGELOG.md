@@ -9,6 +9,15 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+### Added
+
+- Dynamic IP kill switch and schedule pause: `pantech vm dynamic-ip set` accepts
+  `--fallback static|block` (fail-closed kill switch, requires Pantech agent
+  0.5.3+) and `--pause` / `--resume` to hold the current dynamic IP without
+  turning it off; `pantech vm dynamic-ip get` displays both fields.
+- Dynamic IP history export: `pantech vm dynamic-ip history <vm> [--format
+  table|csv|json]` exports recent rotation events for auditing and scripting.
+
 ## v0.18.0 — 2026-12-06
 
 ### Added

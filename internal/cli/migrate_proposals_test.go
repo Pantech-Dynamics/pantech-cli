@@ -178,7 +178,7 @@ func TestMigrateShowsRiskReviewAndListPrice(t *testing.T) {
 	}
 
 	// A plan made before plans were reviewed shows no review lines.
-	f.routes["GET /migrations/mig_1"] = []reply{{200, migrationBody}}
+	f.routes["GET /migrations/mig_1"] = []reply{{status: 200, body: migrationBody}}
 	f.served = map[string]int{}
 	r = run(t, srv, "", "migrate", "show", "mig_1")
 	if r.err != nil || strings.Contains(r.stdout, "Review") || strings.Contains(r.stdout, "public on-demand prices") {

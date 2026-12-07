@@ -28,6 +28,7 @@ type call struct {
 type reply struct {
 	status int
 	body   string
+	header map[string]string
 }
 
 // fakeAPI stands in for the public API: routes are "METHOD /path" without
@@ -49,7 +50,13 @@ func newFakeAPI(t *testing.T) (*fakeAPI, *httptest.Server) {
 }
 
 func (f *fakeAPI) on(route string, status int, body string) *fakeAPI {
-	f.routes[route] = append(f.routes[route], reply{status, body})
+	f.routes[route] = append(f.routes[route], reply{status: status, body: body})
+	return f
+}
+
+// onWithHeader is on with response headers, such as Retry-After.
+func (f *fakeAPI) onWithHeader(route string, status int, body string, header map[string]string) *fakeAPI {
+	f.routes[route] = append(f.routes[route], reply{status: status, body: body, header: header})
 	return f
 }
 
@@ -66,7 +73,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer PAN_test" {
 		f.t.Errorf("%s: Authorization = %q", key, r.Header.Get("Authorization"))
 	}
-	if r.Method != http.MethodGet && r.Header.Get("Idempotency-Key") == "" {
+	switch noKey := key == "POST /goals/draft"; {
+	case noKey && r.Header.Get("Idempotency-Key") != "":
+		f.t.Errorf("%s: an Idempotency-Key on a write that takes none", key)
+	case !noKey && r.Method != http.MethodGet && r.Header.Get("Idempotency-Key") == "":
 		f.t.Errorf("%s: a write without an Idempotency-Key", key)
 	}
 	if !ok {
@@ -76,6 +86,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	rep := replies[min(i, len(replies)-1)]
 	w.Header().Set("Content-Type", "application/json")
+	for k, v := range rep.header {
+		w.Header().Set(k, v)
+	}
 	w.WriteHeader(rep.status)
 	_, _ = w.Write([]byte(rep.body))
 }

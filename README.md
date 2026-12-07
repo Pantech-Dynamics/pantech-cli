@@ -38,7 +38,9 @@ export PANTECH_API_KEY=PAN_…                 # or nothing stored at all (CI)
 
 Profiles keep more than one sign-in: `pantech --profile work auth login`, then
 `--profile work` (or `PANTECH_PROFILE=work`) on any command. Every profile uses
-the production console and API.
+the production console and API. There is no way to point the CLI at another API,
+so your key is never sent anywhere else: `PANTECH_API_URL` is not read, and when
+it is set every command prints a warning on stderr that it is ignored.
 
 `pantech auth logout` forgets the profile's key on this machine and revokes it,
 so it stops working everywhere. `--keep-key` only forgets it. A key in
@@ -97,6 +99,9 @@ pantech iam actions | members [--q] | settings [get | set] | access <member> | s
 pantech iam teams list | create | get | update | delete | members <team> [add | remove <member>]
 pantech iam policies list | create | get | update | delete | attachments | attach | detach
 pantech certificates list | request | import | get | update | verify | reimport | export | revoke | delete   (alias: certs)
+pantech map [--kind KIND]                                 (alias: resource-map)
+pantech goals list | get | create | update | delete | draft   (alias: goal)
+pantech goals proposals list | approve | reject
 pantech billing focus --month YYYY-MM [--format csv|json] [--output FILE]
 pantech plans | images | regions
 pantech operations get | wait
@@ -261,7 +266,11 @@ memory and disk it uses, and whether its plan is the right size, too small or
 too big. When another plan fits better it shows that plan, its price and how to
 get there: resize the VM, or, for a smaller plan, create a new VM and move to
 it, because a VM's disk cannot shrink. `not enough data yet` means it cannot be
-judged: it has run for less than a day, or its memory is not measured.
+judged: it has run for less than a day, or its memory is not measured. `idle`
+means it has done almost nothing for a week: no plan is suggested, and nothing
+is ever stopped for you. **Advice: partner recommendation** marks advice our
+sizing partner's recommendation produced or agreed with; it only ever names
+Pantech plans.
 
 `pantech vm activity <vm>` shows what uses a VM right now: CPU, memory, disk,
 network, and the busiest programs of the last half hour by name. Start there
@@ -275,6 +284,62 @@ for id in $(pantech vm list -q); do echo "$id $(pantech vm sizing "$id" -q)"; do
 ```
 
 Both only read, with `--json` for the API's answer.
+
+### Resource map
+
+`pantech map` shows everything your organization runs, grouped by kind (VMs,
+volumes, databases, Kubernetes clusters, load balancers, functions, buckets,
+public IPs, networks and subnets), with what each has cost this calendar month
+so far, before VAT, and the connections between them: a volume attached to a
+VM, a VM in a subnet, a public IP on a load balancer, a load balancer's
+targets (**configured**), and the traffic between two of your own VMs over the
+last 24 hours, with the bytes sent each way (**measured**).
+
+```sh
+pantech map
+pantech map --kind instance     # only VMs, and their connections
+pantech map --json              # the API's answer
+```
+
+Each kind is on the map only where you may read it, and costs need billing
+access. When a kind could not be read in time the map still shows the rest and
+warns which kinds are missing: run it again for them.
+
+### Goals
+
+A goal says what you want, and Pantech proposes the changes, each with what it
+does to the monthly bill and a risk: stop VMs on a schedule
+(`stop_on_schedule`), right-size (`rightsize`), stop idle VMs (`stop_idle`) or
+remove old storage (`cleanup_storage`). **Nothing changes until a person
+approves a proposal**, unless the goal's `--approval-mode` lets it run low-risk
+changes (`allow_low_risk`) or all but deletes (`allow_all`) without asking; you
+are asked before choosing either. A delete always needs a person.
+
+```sh
+pantech goals draft "stop my dev VMs at 7pm on weekdays"   # creates nothing; prints the create command
+pantech goals create --name "Dev VMs at night" --kind stop_on_schedule --tag env=dev \
+  --stop-at 19:00 --start-at 07:00 --days mon,tue,wed,thu,fri
+pantech goals create --name "Old storage" --kind cleanup_storage --volumes --snapshots
+pantech goals list
+pantech goals update "Dev VMs at night" --pause
+pantech goals proposals list "Dev VMs at night" --state open
+pantech goals proposals approve gprop_123     # shows the change and asks; runs it at once, as you
+pantech goals proposals reject gprop_456      # dismisses it, and advice (new_instance)
+```
+
+`approve` reads the proposal's version unless you pass `--version`, shows the
+change and asks before it runs (`--yes` skips the question). It needs
+`goals:Approve` and the change's own permission, such as `instances:Stop`. A
+proposal is decided once and expires after 24 hours; if the resource changed
+since it was read, approve again after `pantech goals proposals list`. A
+change's monthly effect shows as **hidden** when it cannot be priced or you may
+not read billing (`billing:Read`); it is never shown as zero. A goal Pantech
+paused says "paused by Pantech": nothing of it runs and only Pantech support
+resumes it, though you can still reject its proposals or delete it. An
+organization may draft 5 goals a minute and 100 a day; past that `draft` says
+when to try again. Access
+policies use `goals:Read`, `goals:Create`, `goals:Update`, `goals:Delete` and
+`goals:Approve`.
 
 ### Billing export
 

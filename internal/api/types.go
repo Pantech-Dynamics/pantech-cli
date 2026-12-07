@@ -723,9 +723,12 @@ type InstanceSizing struct {
 		MemoryP95Percent *float64 `json:"memory_p95_percent"`
 		DiskUsedPercent  *float64 `json:"disk_used_percent"`
 	} `json:"usage"`
-	Verdict    string `json:"verdict"`
-	Reason     string `json:"reason"`
-	Suggestion *struct {
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason"`
+	// PartnerRecommendation is true when our sizing partner's
+	// recommendation produced or agreed with the advice.
+	PartnerRecommendation bool `json:"partner_recommendation"`
+	Suggestion            *struct {
 		Plan struct {
 			ID   string `json:"id"`
 			Name string `json:"name"`

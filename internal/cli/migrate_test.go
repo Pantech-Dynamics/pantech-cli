@@ -679,7 +679,7 @@ func TestMigrateOutputStripsControlCharacters(t *testing.T) {
 func TestEstimatePairsTwoFigures(t *testing.T) {
 	out := &output.Printer{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}}
 	i64 := func(v int64) *int64 { return &v }
-	usd := "USD"
+	usd, notCheaper := "USD", "pantech_not_cheaper"
 	text := func(pairs []output.Pair) string {
 		var b strings.Builder
 		for _, p := range pairs {
@@ -705,6 +705,18 @@ func TestEstimatePairsTwoFigures(t *testing.T) {
 			e:     api.MigrationEstimate{Currency: "USD", PantechPriced: true, PantechMonthlyMinor: i64(45000), SourceListPriced: true, SourceListMonthlyMinor: i64(30368), SourceListServers: 2},
 			cloud: "Google Cloud",
 			want:  []string{"Now on Google Cloud: about USD 303.68 a month for 2 servers at public on-demand prices", "Same size on Pantech: USD 450.00"},
+		},
+		{
+			name: "no bill, list price hidden where Pantech is not cheaper",
+			e:    api.MigrationEstimate{Currency: "USD", PantechPriced: true, PantechMonthlyMinor: i64(45000), SourceListServers: 2, SourceListHiddenReason: &notCheaper},
+			want: []string{"Now on your cloud: —", "Same size on Pantech: USD 450.00"},
+			not:  []string{"public on-demand"},
+		},
+		{
+			name: "the bill read but hidden where Pantech is not cheaper",
+			e:    api.MigrationEstimate{Currency: "USD", PantechPriced: true, PantechMonthlyMinor: i64(45000), SourceKnown: true, SourceCurrency: &usd, SourceMonths: 3, SourceBillHiddenReason: &notCheaper},
+			want: []string{"Now on your cloud: —", "Same size on Pantech: USD 450.00"},
+			not:  []string{"your bill", "unknown"},
 		},
 		{
 			name: "no bill, a server unpriced, Pantech not fully priced",

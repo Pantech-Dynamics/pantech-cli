@@ -9,6 +9,41 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+## v0.18.0 — 2026-12-06
+
+### Added
+
+- `pantech map` (`pantech resource-map`): everything your organization runs, grouped by kind, with what each has cost
+  this month so far (before VAT) and the connections between them, configured or measured (traffic between your own
+  VMs over the last 24 hours, with the bytes each way). `--kind` shows one kind and its connections. When a kind could
+  not be read in time, the map shows the rest and warns which kinds are missing.
+- `pantech goals list | get | create | update | delete | draft`: say what you want (stop VMs on a schedule,
+  right-size, stop idle VMs, remove old storage) and Pantech proposes the changes. `draft` turns one sentence into a
+  goal and creates nothing (it prints the create command, or creates it with `--create`). Letting a goal run changes
+  without asking (`--approval-mode allow_low_risk | allow_all`) asks first unless `--yes`. A goal Pantech paused says so,
+  and only Pantech support resumes it.
+- `pantech goals proposals list | approve | reject`: see a goal's proposed changes with their monthly effect and risk,
+  and decide on them one at a time. `approve` reads the proposal's version unless `--version` is given, shows the
+  change and asks before it runs unless `--yes`; advice (`new_instance`) is dismissed with `reject`. A monthly effect
+  you may not see (no `billing:Read`) shows as **hidden**, never as zero. Approving a proposal of a goal Pantech paused
+  (`GOAL_PAUSED_BY_PANTECH`) or one that changed meanwhile (`CONFLICT`) says what to do next.
+- `pantech vm sizing` shows the **idle** verdict (almost nothing done for a week; nothing is stopped for you) and
+  marks advice our sizing partner's recommendation produced or agreed with as **partner recommendation**.
+
+### Changed
+
+- When `PANTECH_API_URL` is set, every command prints "Warning: PANTECH_API_URL is ignored. The pantech CLI always
+  uses the Pantech platform." on stderr (even with `--json` or `--quiet`). The CLI still always calls the production
+  API, so a key is never sent elsewhere; the variable has not been read since v0.1.3.
+- A plan's estimate shows no public list price for the source cloud when Pantech's estimate for the same servers is
+  not lower (`source_list_hidden_reason`), and no bill for it when Pantech's estimate in the bill's currency is not
+  lower (`source_bill_hidden_reason`).
+- `pantech goals draft` past the organization's bound (5 drafts a minute, 100 a day) says "too many goal drafts" and
+  when to try again. A 429 whose `Retry-After` is longer than a minute is no longer waited out: the error says how
+  long to wait instead of the CLI sleeping for hours.
+- A confirmation question is cleaned of control characters before it is shown, like every other line that carries
+  names from the API.
+
 ## v0.17.0 — 2026-12-04
 
 ### Added

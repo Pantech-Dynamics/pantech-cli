@@ -18,6 +18,12 @@ release workflow refuses a tag that has no section here.
 - Dynamic IP history export: `pantech vm dynamic-ip history <vm> [--format
   table|csv|json]` exports recent rotation events for auditing and scripting.
 
+### Changed
+
+- `pantech vm private-network detach` now hints to turn off dynamic IP first
+  (`pantech vm dynamic-ip off <vm>`) when the API refuses with
+  `INSTANCE_HAS_DYNAMIC_IP`.
+
 ## v0.18.0 — 2026-12-06
 
 ### Added

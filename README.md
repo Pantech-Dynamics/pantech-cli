@@ -38,7 +38,9 @@ export PANTECH_API_KEY=PAN_…                 # or nothing stored at all (CI)
 
 Profiles keep more than one sign-in: `pantech --profile work auth login`, then
 `--profile work` (or `PANTECH_PROFILE=work`) on any command. Every profile uses
-the production console and API.
+the production console and API. There is no way to point the CLI at another API,
+so your key is never sent anywhere else: `PANTECH_API_URL` is not read, and when
+it is set every command prints a warning on stderr that it is ignored.
 
 `pantech auth logout` forgets the profile's key on this machine and revokes it,
 so it stops working everywhere. `--keep-key` only forgets it. A key in

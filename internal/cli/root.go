@@ -73,6 +73,13 @@ Sign in with "pantech auth login". In CI, set PANTECH_API_KEY instead.`,
 				a.out = output.New(a.jsonOut, a.quiet)
 			}
 			a.out.JSON, a.out.Quiet = a.jsonOut, a.quiet
+			// The API is fixed so a key is never sent anywhere else (v0.1.3
+			// removed every override). Someone who sets the variable expects
+			// another one, so say on every command that it is not used, even
+			// with --json or --quiet: it goes to stderr.
+			if os.Getenv("PANTECH_API_URL") != "" {
+				a.out.Note(apiURLIgnored)
+			}
 			a.newerVersion = a.startUpdateCheck(cmd)
 			return nil
 		},
@@ -154,6 +161,10 @@ func markUsageErrors(cmd *cobra.Command) {
 		markUsageErrors(sub)
 	}
 }
+
+// apiURLIgnored is printed when PANTECH_API_URL is set. It names neither the
+// variable's value nor the key.
+const apiURLIgnored = "Warning: PANTECH_API_URL is ignored. The pantech CLI always uses the Pantech platform."
 
 func (a *app) profileName() string { return a.cfg.Name(a.profile) }
 

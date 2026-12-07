@@ -32,6 +32,9 @@ release workflow refuses a tag that has no section here.
 
 ### Changed
 
+- When `PANTECH_API_URL` is set, every command prints "Warning: PANTECH_API_URL is ignored. The pantech CLI always
+  uses the Pantech platform." on stderr (even with `--json` or `--quiet`). The CLI still always calls the production
+  API, so a key is never sent elsewhere; the variable has not been read since v0.1.3.
 - A plan's estimate shows no public list price for the source cloud when Pantech's estimate for the same servers is
   not lower (`source_list_hidden_reason`), and no bill for it when Pantech's estimate in the bill's currency is not
   lower (`source_bill_hidden_reason`).

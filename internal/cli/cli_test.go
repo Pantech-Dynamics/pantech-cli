@@ -88,6 +88,44 @@ func TestProductionEndpointsCannotBeOverridden(t *testing.T) {
 	}
 }
 
+// PANTECH_API_URL is never used, and every command says so on stderr, even
+// with --json, without the variable's value or the key; stdout stays the
+// command's own.
+func TestAPIURLVariableIsIgnoredWithAWarning(t *testing.T) {
+	const warning = "Warning: PANTECH_API_URL is ignored. The pantech CLI always uses the Pantech platform.\n"
+	f, srv := newFakeAPI(t)
+	f.on("GET /certificates", 200, `{"data":[],"next_cursor":null}`)
+	calls := func() int { return len(f.sent("GET", "/certificates")) }
+
+	r := run(t, srv, "", "certificates", "list")
+	if strings.Contains(r.stderr, "PANTECH_API_URL") {
+		t.Fatalf("warned without the variable set: %q", r.stderr)
+	}
+
+	t.Setenv("PANTECH_API_URL", "https://api.staging.example.test")
+	for _, args := range [][]string{{"certificates", "list"}, {"certificates", "list", "--json"}, {"certificates", "list", "--quiet"}} {
+		before := calls()
+		r := run(t, srv, "", args...)
+		if r.err != nil {
+			t.Fatalf("%v: %v", args, r.err)
+		}
+		if strings.Count(r.stderr, warning) != 1 {
+			t.Fatalf("%v: stderr = %q, want the warning once", args, r.stderr)
+		}
+		if strings.Contains(r.stdout, "PANTECH_API_URL") {
+			t.Fatalf("%v: warning on stdout: %q", args, r.stdout)
+		}
+		for _, leak := range []string{"staging.example.test", "PAN_test"} {
+			if strings.Contains(r.stdout+r.stderr, leak) {
+				t.Fatalf("%v: printed %q", args, leak)
+			}
+		}
+		if calls() == before {
+			t.Fatalf("%v: the request did not go to the fixed API", args)
+		}
+	}
+}
+
 // A profile signed in on staging by v0.1.2 or older holds a key the
 // production API refuses as invalid; say why instead of sending it.
 func TestProfileSignedInOnAnotherAPI(t *testing.T) {

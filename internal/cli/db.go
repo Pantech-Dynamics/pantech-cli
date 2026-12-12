@@ -46,6 +46,11 @@ access rules. It is paid for upfront and billed like a VM of the same plan.`,
 		newDBUpdateCmd(a),
 		newDBResizeCmd(a),
 		newDBMetricsCmd(a),
+		newDBMaintenanceCmd(a),
+		newDBLogsCmd(a),
+		newDBAlertsCmd(a),
+		newDBUsersCmd(a),
+		newDBLogicalCmd(a),
 		newDBCACertCmd(a),
 		deleteCmd(a, databaseKind, "Its data is erased.", resolveDatabase),
 		newDBAccessRulesCmd(a),
@@ -270,9 +275,10 @@ func connectCommand(d *api.Database) string {
 
 func newDBCreateCmd(a *app) *cobra.Command {
 	var name, engine, version, plan, zone, subnet, adminUsername, fromSnapshot string
+	var restoreFrom, restoreTime, initialDB, timezone string
 	var accessRules []string
-	var storageGB int
-	var noAccessRules, passwordStdin, noWait bool
+	var storageGB, backupRetention int
+	var noAccessRules, passwordStdin, noWait, encrypted, pitr bool
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a database",
@@ -351,6 +357,27 @@ Find engines and versions with "pantech db engines", plans with
 			if fromSnapshot != "" {
 				body["source_snapshot_id"] = fromSnapshot
 			}
+			if encrypted {
+				body["encrypted"] = true
+			}
+			if pitr {
+				body["pitr_enabled"] = true
+			}
+			if restoreFrom != "" {
+				body["restore_from_database_id"] = restoreFrom
+			}
+			if restoreTime != "" {
+				body["restore_target_time"] = restoreTime
+			}
+			if initialDB != "" {
+				body["initial_database_name"] = initialDB
+			}
+			if timezone != "" {
+				body["timezone"] = timezone
+			}
+			if cmd.Flags().Changed("backup-retention-days") {
+				body["backup_retention_days"] = backupRetention
+			}
 
 			p := findPlan(cmd, c, plan, "vpc")
 			if storageGB > 0 {
@@ -423,6 +450,13 @@ Find engines and versions with "pantech db engines", plans with
 	f.StringVar(&version, "version", "", "a version from pantech db engines, e.g. 18 (required)")
 	f.StringVar(&plan, "plan", "", "plan slug, from pantech plans: vCPU, memory and storage (required)")
 	f.StringVar(&fromSnapshot, "from-snapshot", "", "restore data disk from a database snapshot id (snap_...)")
+	f.BoolVar(&encrypted, "encrypted", false, "encrypt the data disk at rest")
+	f.BoolVar(&pitr, "pitr", false, "enable continuous point-in-time recovery archiving")
+	f.StringVar(&restoreFrom, "restore-from", "", "source database id for point-in-time recovery")
+	f.StringVar(&restoreTime, "restore-time", "", "RFC 3339 target timestamp for point-in-time recovery")
+	f.StringVar(&initialDB, "initial-db", "", "initial logical database name (default: defaultdb)")
+	f.StringVar(&timezone, "timezone", "", "default session timezone (default: UTC)")
+	f.IntVar(&backupRetention, "backup-retention-days", 7, "automated backup retention days (0-35)")
 	f.StringVar(&zone, "zone", "", "zone, e.g. af-abj-1 (standard) or af-abj-2 (VPC), from pantech regions (required)")
 	f.StringVar(&subnet, "subnet", "", "VPC subnet, by id or name: required in a VPC zone, not allowed otherwise")
 	f.StringVar(&adminUsername, "admin-username", "", "the admin login: 3 to 32 lowercase letters, digits or underscores, starting with a letter (default: dbadmin)")

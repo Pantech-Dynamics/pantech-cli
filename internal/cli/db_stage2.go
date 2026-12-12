@@ -1,0 +1,340 @@
+package cli
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+
+	"github.com/spf13/cobra"
+
+	"github.com/Pantech-Dynamics/pantech-cli/internal/api"
+)
+
+func newDBMaintenanceCmd(a *app) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "maintenance",
+		Short: "Inspect and apply pending database maintenance events",
+	}
+	listCmd := &cobra.Command{
+		Use:   "list <database>",
+		Short: "List pending and completed maintenance events",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			var resp struct {
+				Events []struct {
+					ID          string `json:"id"`
+					Kind        string `json:"kind"`
+					Description string `json:"description"`
+					Status      string `json:"status"`
+					CreatedAt   string `json:"created_at"`
+				} `json:"events"`
+			}
+			raw, err := api.Get(ctx(cmd), c, "/databases/"+id+"/maintenance", &resp)
+			if err != nil {
+				return err
+			}
+			if a.out.JSON {
+				a.out.RawJSON(raw)
+				return nil
+			}
+			if len(resp.Events) == 0 {
+				a.out.Line("No maintenance events.")
+				return nil
+			}
+			for _, ev := range resp.Events {
+				a.out.Line("%s  %-14s  %-10s  %s", ev.ID, ev.Kind, ev.Status, ev.Description)
+			}
+			return nil
+		},
+	}
+	var noWait bool
+	applyCmd := &cobra.Command{
+		Use:   "apply <database> <event-id>",
+		Short: "Apply a pending maintenance event immediately",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			return a.runWrite(cmd, c, api.Request{
+				Method: http.MethodPost,
+				Path:   "/databases/" + id + "/maintenance/" + url.PathEscape(args[1]) + "/apply",
+			}, noWait, verb{"Applying maintenance on", "Applied maintenance on"}, args[0])
+		},
+	}
+	applyCmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
+	cmd.AddCommand(listCmd, applyCmd)
+	return cmd
+}
+
+func newDBLogsCmd(a *app) *cobra.Command {
+	var logType string
+	var tail int
+	cmd := &cobra.Command{
+		Use:   "logs <database>",
+		Short: "Fetch recent database engine logs",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			q := url.Values{"type": {logType}, "tail": {fmt.Sprintf("%d", tail)}}
+			var resp struct {
+				Type  string   `json:"type"`
+				Lines []string `json:"lines"`
+			}
+			raw, err := api.Get(ctx(cmd), c, "/databases/"+id+"/logs?"+q.Encode(), &resp)
+			if err != nil {
+				return err
+			}
+			if a.out.JSON {
+				a.out.RawJSON(raw)
+				return nil
+			}
+			if len(resp.Lines) == 0 {
+				a.out.Line("No %s log lines available.", resp.Type)
+				return nil
+			}
+			for _, line := range resp.Lines {
+				a.out.Line("%s", line)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&logType, "type", "error", "log stream: error, slow or general")
+	cmd.Flags().IntVar(&tail, "tail", 200, "number of lines to return (1-1000)")
+	return cmd
+}
+
+func newDBAlertsCmd(a *app) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "alerts",
+		Short: "Manage threshold alert rules on a database",
+	}
+	listCmd := &cobra.Command{
+		Use:   "list <database>",
+		Short: "List alert rules",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			var resp struct {
+				Rules []struct {
+					ID        string `json:"id"`
+					Metric    string `json:"metric"`
+					Threshold int    `json:"threshold"`
+					Enabled   bool   `json:"enabled"`
+				} `json:"rules"`
+			}
+			raw, err := api.Get(ctx(cmd), c, "/databases/"+id+"/alerts", &resp)
+			if err != nil {
+				return err
+			}
+			if a.out.JSON {
+				a.out.RawJSON(raw)
+				return nil
+			}
+			if len(resp.Rules) == 0 {
+				a.out.Line("No alert rules configured.")
+				return nil
+			}
+			for _, r := range resp.Rules {
+				a.out.Line("%s  %-20s  >=%d%%  enabled=%v", r.ID, r.Metric, r.Threshold, r.Enabled)
+			}
+			return nil
+		},
+	}
+	var metric string
+	var threshold int
+	var enabled bool
+	setCmd := &cobra.Command{
+		Use:   "set <database>",
+		Short: "Create or update an alert rule",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			var out map[string]any
+			res, err := c.Do(ctx(cmd), api.Request{
+				Method: http.MethodPost,
+				Path:   "/databases/" + id + "/alerts",
+				Body:   map[string]any{"metric": metric, "threshold": threshold, "enabled": enabled},
+			}, &out)
+			if err != nil {
+				return err
+			}
+			if a.out.JSON {
+				a.out.RawJSON(res.Body)
+				return nil
+			}
+			a.out.Success("Saved alert rule for %s (>= %d%%).", metric, threshold)
+			return nil
+		},
+	}
+	setCmd.Flags().StringVar(&metric, "metric", "disk_used_percent", "disk_used_percent, cpu_percent or connections_percent")
+	setCmd.Flags().IntVar(&threshold, "threshold", 85, "percentage threshold (1-100)")
+	setCmd.Flags().BoolVar(&enabled, "enabled", true, "enable or disable the rule")
+
+	var noWait bool
+	delCmd := &cobra.Command{
+		Use:   "delete <database> <rule-id>",
+		Short: "Delete an alert rule",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			return a.runWrite(cmd, c, api.Request{
+				Method: http.MethodDelete,
+				Path:   "/databases/" + id + "/alerts/" + url.PathEscape(args[1]),
+			}, noWait, verb{"Deleting alert rule on", "Deleted alert rule on"}, args[0])
+		},
+	}
+	delCmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
+	cmd.AddCommand(listCmd, setCmd, delCmd)
+	return cmd
+}
+
+func newDBUsersCmd(a *app) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "users",
+		Short: "Create or delete managed database users",
+	}
+	var password string
+	var noWait bool
+	createCmd := &cobra.Command{
+		Use:   "create <database> <username>",
+		Short: "Create a managed database user",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			return a.runWrite(cmd, c, api.Request{
+				Method: http.MethodPost,
+				Path:   "/databases/" + id + "/users",
+				Body:   map[string]any{"username": args[1], "password": password},
+			}, noWait, verb{"Creating user on", "Created user on"}, args[0])
+		},
+	}
+	createCmd.Flags().StringVar(&password, "password", "", "user password (required)")
+	createCmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
+	_ = createCmd.MarkFlagRequired("password")
+
+	var delNoWait bool
+	delCmd := &cobra.Command{
+		Use:   "delete <database> <username>",
+		Short: "Delete a managed database user",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			return a.runWrite(cmd, c, api.Request{
+				Method: http.MethodDelete,
+				Path:   "/databases/" + id + "/users/" + url.PathEscape(args[1]),
+			}, delNoWait, verb{"Deleting user on", "Deleted user on"}, args[0])
+		},
+	}
+	delCmd.Flags().BoolVar(&delNoWait, "no-wait", false, "return once accepted")
+	cmd.AddCommand(createCmd, delCmd)
+	return cmd
+}
+
+func newDBLogicalCmd(a *app) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "dbs",
+		Short: "Create or delete logical databases inside a managed server",
+	}
+	var noWait bool
+	createCmd := &cobra.Command{
+		Use:   "create <database> <name>",
+		Short: "Create a logical database",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			return a.runWrite(cmd, c, api.Request{
+				Method: http.MethodPost,
+				Path:   "/databases/" + id + "/logical-databases",
+				Body:   map[string]any{"name": args[1]},
+			}, noWait, verb{"Creating logical database on", "Created logical database on"}, args[0])
+		},
+	}
+	createCmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
+
+	var delNoWait bool
+	delCmd := &cobra.Command{
+		Use:   "delete <database> <name>",
+		Short: "Delete a logical database",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			return a.runWrite(cmd, c, api.Request{
+				Method: http.MethodDelete,
+				Path:   "/databases/" + id + "/logical-databases/" + url.PathEscape(args[1]),
+			}, delNoWait, verb{"Deleting logical database on", "Deleted logical database on"}, args[0])
+		},
+	}
+	delCmd.Flags().BoolVar(&delNoWait, "no-wait", false, "return once accepted")
+	cmd.AddCommand(createCmd, delCmd)
+	return cmd
+}

@@ -322,6 +322,21 @@ type Database struct {
 	DiskMetricsUpdatedAt      *string                            `json:"disk_metrics_updated_at"`
 	PendingPlanID             *string                            `json:"pending_plan_id"`
 	TLSCertificateNotAfter    *string                            `json:"tls_certificate_not_after"`
+	MaintenanceWindowDay      int                                `json:"maintenance_window_day"`
+	MaintenanceWindowHourUTC  int                                `json:"maintenance_window_hour_utc"`
+	AutoMinorVersionUpgrade   bool                               `json:"auto_minor_version_upgrade"`
+	BackupWindowHourUTC       int                                `json:"backup_window_hour_utc"`
+	BackupRetentionDays       int                                `json:"backup_retention_days"`
+	PITREnabled               bool                               `json:"pitr_enabled"`
+	EarliestRestorableTime    *string                            `json:"earliest_restorable_time"`
+	LatestRestorableTime      *string                            `json:"latest_restorable_time"`
+	Encrypted                 bool                               `json:"encrypted"`
+	KMSKeyID                  *string                            `json:"kms_key_id"`
+	InitialDatabaseName       *string                            `json:"initial_database_name"`
+	Charset                   *string                            `json:"charset"`
+	Collation                 *string                            `json:"collation"`
+	Timezone                  *string                            `json:"timezone"`
+	EngineMetricsJSON         *string                            `json:"engine_metrics_json"`
 }
 
 type DatabaseOrderAccepted struct {

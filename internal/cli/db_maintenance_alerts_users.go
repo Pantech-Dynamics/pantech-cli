@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Pantech-Dynamics/pantech-cli/internal/api"
+	"github.com/Pantech-Dynamics/pantech-cli/internal/output"
 )
 
 func newDBMaintenanceCmd(a *app) *cobra.Command {
@@ -113,14 +115,15 @@ func newDBLogsCmd(a *app) *cobra.Command {
 				a.out.Line("No %s log lines available.", resp.Type)
 				return nil
 			}
+			// Log lines carry text clients sent the server: cleaned.
 			for _, line := range resp.Lines {
-				a.out.Line("%s", line)
+				a.out.Line("%s", output.Clean(line))
 			}
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&logType, "type", "error", "log stream: error, slow or general")
-	cmd.Flags().IntVar(&tail, "tail", 200, "number of lines to return (1-1000)")
+	cmd.Flags().StringVar(&logType, "type", "error", "log stream: error or slow")
+	cmd.Flags().IntVar(&tail, "tail", 100, "number of lines to return (1-2000)")
 	return cmd
 }
 
@@ -235,13 +238,30 @@ func newDBUsersCmd(a *app) *cobra.Command {
 		Use:   "users",
 		Short: "Create or delete managed database users",
 	}
-	var password string
-	var noWait bool
+	var passwordStdin, noWait bool
+	var grantDatabase string
 	createCmd := &cobra.Command{
-		Use:   "create <database> <username>",
+		Use:   "create <database> <username> --password-stdin",
 		Short: "Create a managed database user",
-		Args:  cobra.ExactArgs(2),
+		Long: `Create a SQL user on a running database. The name is 1 to 63 lowercase
+letters, digits or underscores, starting with a letter, and not the admin
+login or a reserved name. The password (16 to 128 printable ASCII characters,
+no spaces, quotes or backslashes) is read from stdin (a hidden prompt at a
+terminal), never from an argument.
+
+--database gives the user all privileges on one logical database. Without
+it the user can sign in but cannot use any database until granted access.`,
+		Example: `  pantech db users create app app_user --database appdb --password-stdin
+  pantech db users create app app_user --password-stdin < pw.txt`,
+		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if !passwordStdin {
+				return &usageError{errors.New("pass --password-stdin: the password is read from stdin, never from an argument"), cmd}
+			}
+			password, err := readPassword(true)
+			if err != nil {
+				return err
+			}
 			c, err := a.client()
 			if err != nil {
 				return err
@@ -250,16 +270,20 @@ func newDBUsersCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			body := map[string]any{"username": args[1], "password": password}
+			if grantDatabase != "" {
+				body["database"] = grantDatabase
+			}
 			return a.runWrite(cmd, c, api.Request{
 				Method: http.MethodPost,
 				Path:   "/databases/" + id + "/users",
-				Body:   map[string]any{"username": args[1], "password": password},
+				Body:   body,
 			}, noWait, verb{"Creating user on", "Created user on"}, args[0])
 		},
 	}
-	createCmd.Flags().StringVar(&password, "password", "", "user password (required)")
+	createCmd.Flags().BoolVar(&passwordStdin, "password-stdin", false, "read the user's password from stdin (required)")
+	createCmd.Flags().StringVar(&grantDatabase, "database", "", "a logical database the user gets all privileges on")
 	createCmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
-	_ = createCmd.MarkFlagRequired("password")
 
 	var delNoWait bool
 	delCmd := &cobra.Command{

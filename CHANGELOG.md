@@ -21,6 +21,15 @@ release workflow refuses a tag that has no section here.
   `--tag`), `pantech db resize` (in-place vertical compute plan scaling),
   `pantech db metrics` (disk usage visibility), `--from-snapshot` on
   `pantech db create`, and `--final-snapshot` on `pantech db delete`.
+- Managed Databases inside the server: `pantech db users create|delete`
+  (`--password-stdin`, `--database` to grant one logical database),
+  `pantech db dbs create|delete`, `pantech db extensions set` (PostgreSQL),
+  `pantech db param-groups list|create|delete` (applied in the engine once
+  attached with `pantech db update`), `pantech db logs` (`error` or `slow`,
+  live from the server), `pantech db insights` (top queries),
+  `pantech db maintenance list|apply` (engine updates found on the server) and
+  `pantech db alerts list|set|delete`. `pantech db pooling set` reports that
+  pooling is not available yet.
 - Dynamic IP kill switch and schedule pause: `pantech vm dynamic-ip set` accepts
   `--fallback static|block` (fail-closed kill switch, requires Pantech agent
   0.5.3+) and `--pause` / `--resume` to hold the current dynamic IP without

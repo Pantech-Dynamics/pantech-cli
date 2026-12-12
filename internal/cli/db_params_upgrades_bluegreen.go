@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Pantech-Dynamics/pantech-cli/internal/api"
+	"github.com/Pantech-Dynamics/pantech-cli/internal/output"
 )
 
 func newDBParamGroupsCmd(a *app) *cobra.Command {
@@ -148,7 +149,7 @@ func newDBExtensionsCmd(a *app) *cobra.Command {
 func newDBInsightsCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:   "insights <database>",
-		Short: "Show Performance Insights status and top SQL digests",
+		Short: "Show the statements that took the most time, read live from the server",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
@@ -160,9 +161,14 @@ func newDBInsightsCmd(a *app) *cobra.Command {
 				return err
 			}
 			var resp struct {
-				Enabled       bool     `json:"enabled"`
-				RetentionDays int      `json:"retention_days"`
-				TopQueries    []string `json:"top_queries"`
+				Enabled bool `json:"enabled"`
+				Queries []struct {
+					Query   string  `json:"query"`
+					Calls   int64   `json:"calls"`
+					TotalMS float64 `json:"total_ms"`
+					MeanMS  float64 `json:"mean_ms"`
+					Rows    int64   `json:"rows"`
+				} `json:"queries"`
 			}
 			raw, err := api.Get(ctx(cmd), c, "/databases/"+id+"/insights", &resp)
 			if err != nil {
@@ -172,9 +178,17 @@ func newDBInsightsCmd(a *app) *cobra.Command {
 				a.out.RawJSON(raw)
 				return nil
 			}
-			a.out.Line("Performance Insights: enabled=%v retention=%dd queries=%d", resp.Enabled, resp.RetentionDays, len(resp.TopQueries))
-			for _, q := range resp.TopQueries {
-				a.out.Line("  %s", q)
+			if !resp.Enabled {
+				a.out.Line("Statement statistics are off on this database (PostgreSQL: enable the pg_stat_statements extension).")
+				return nil
+			}
+			if len(resp.Queries) == 0 {
+				a.out.Line("No statements recorded since the engine last reset its statistics.")
+				return nil
+			}
+			a.out.Line("%-8s %12s %10s %10s  %s", "CALLS", "TOTAL_MS", "MEAN_MS", "ROWS", "QUERY")
+			for _, q := range resp.Queries {
+				a.out.Line("%-8d %12.1f %10.2f %10d  %s", q.Calls, q.TotalMS, q.MeanMS, q.Rows, output.Clean(q.Query))
 			}
 			return nil
 		},

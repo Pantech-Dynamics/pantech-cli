@@ -453,6 +453,38 @@ func TestDBPasswordSet(t *testing.T) {
 	}
 }
 
+func TestDBUsersCreate(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("POST /databases/db_1/users", 202, `{"operation_id":"op_5","resource_id":"db_1","status":"submitting"}`).on("GET /operations/op_5", 200, `{"id":"op_5","status":"succeeded"}`)
+	if r := run(t, srv, "", "db", "users", "create", "db_1", "app_user"); !IsUsage(r.err) {
+		t.Fatalf("without --password-stdin: err = %v, want a usage error", r.err)
+	}
+	if r := run(t, srv, "", "db", "users", "create", "db_1", "app_user", "--password", "x"); r.err == nil {
+		t.Fatal("--password on the command line was accepted")
+	}
+	r := run(t, srv, "User-Passw0rd-1234\n", "db", "users", "create", "db_1", "app_user", "--database", "appdb", "--password-stdin")
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	got := f.sentJSON("POST", "/databases/db_1/users")
+	if got["username"] != "app_user" || got["password"] != "User-Passw0rd-1234" || got["database"] != "appdb" {
+		t.Fatalf("body = %v", got)
+	}
+}
+
+func TestDBInsights(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("GET /databases/db_1/insights", 200, `{"enabled":true,"retention_days":0,"top_queries":["SELECT $1"],"queries":[{"query":"SELECT $1","calls":12,"total_ms":3.5,"mean_ms":0.29,"rows":12}]}`)
+	r := run(t, srv, "", "db", "insights", "db_1")
+	if r.err != nil || !strings.Contains(r.stdout, "SELECT $1") || !strings.Contains(r.stdout, "12") {
+		t.Fatalf("stdout %q stderr %q err %v", r.stdout, r.stderr, r.err)
+	}
+	f.on("GET /databases/db_2/insights", 200, `{"enabled":false,"retention_days":0,"top_queries":[],"queries":[]}`)
+	if r := run(t, srv, "", "db", "insights", "db_2"); r.err != nil || !strings.Contains(r.stdout, "off") {
+		t.Fatalf("disabled: stdout %q err %v", r.stdout, r.err)
+	}
+}
+
 func TestDBAccessRulesSet(t *testing.T) {
 	for _, c := range []struct {
 		name  string

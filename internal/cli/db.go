@@ -47,22 +47,13 @@ access rules. It is paid for upfront and billed like a VM of the same plan.`,
 		newDBResizeCmd(a),
 		newDBMetricsCmd(a),
 		newDBMaintenanceCmd(a),
-		newDBLogsCmd(a),
 		newDBAlertsCmd(a),
 		newDBUsersCmd(a),
 		newDBLogicalCmd(a),
-		newDBReplicasCmd(a),
-		newDBPromoteCmd(a),
-		newDBFailoverCmd(a),
 		newDBPoolingCmd(a),
 		newDBParamGroupsCmd(a),
 		newDBExtensionsCmd(a),
-		newDBInsightsCmd(a),
 		newDBRecommendationsCmd(a),
-		newDBUpgradeCmd(a),
-		newDBBlueGreenCmd(a),
-		newDBIAMTokenCmd(a),
-		newDBExportCmd(a),
 		newDBCACertCmd(a),
 		deleteCmd(a, databaseKind, "Its data is erased.", resolveDatabase),
 		newDBAccessRulesCmd(a),
@@ -287,13 +278,12 @@ func connectCommand(d *api.Database) string {
 
 func newDBCreateCmd(a *app) *cobra.Command {
 	var name, engine, version, plan, zone, subnet, adminUsername, fromSnapshot string
-	var restoreFrom, restoreTime, initialDB, timezone string
-	var poolMode, storageTier, paramGroupID, backupRepRegion string
+	var initialDB, timezone string
+	var poolMode, paramGroupID string
 	var accessRules []string
-	var storageGB, backupRetention, poolSize, maxStorageGB, provisionedIOPS, customPort, autoPauseMinutes int
-	var noAccessRules, passwordStdin, noWait, encrypted, pitr bool
-	var haEnabled, poolingEnabled, storageAutoscale, publicAccess, ipv6Enabled, privateLink bool
-	var perfInsights, auditLogging, iamAuth bool
+	var storageGB, backupRetention, poolSize, maxStorageGB int
+	var noAccessRules, passwordStdin, noWait bool
+	var poolingEnabled, storageAutoscale, auditLogging bool
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a database",
@@ -372,18 +362,6 @@ Find engines and versions with "pantech db engines", plans with
 			if fromSnapshot != "" {
 				body["source_snapshot_id"] = fromSnapshot
 			}
-			if encrypted {
-				body["encrypted"] = true
-			}
-			if pitr {
-				body["pitr_enabled"] = true
-			}
-			if restoreFrom != "" {
-				body["restore_from_database_id"] = restoreFrom
-			}
-			if restoreTime != "" {
-				body["restore_target_time"] = restoreTime
-			}
 			if initialDB != "" {
 				body["initial_database_name"] = initialDB
 			}
@@ -392,9 +370,6 @@ Find engines and versions with "pantech db engines", plans with
 			}
 			if cmd.Flags().Changed("backup-retention-days") {
 				body["backup_retention_days"] = backupRetention
-			}
-			if haEnabled {
-				body["ha_enabled"] = true
 			}
 			if poolingEnabled {
 				body["pooling_enabled"] = true
@@ -411,41 +386,11 @@ Find engines and versions with "pantech db engines", plans with
 					body["max_storage_gb"] = maxStorageGB
 				}
 			}
-			if storageTier != "" {
-				body["storage_tier"] = storageTier
-			}
-			if provisionedIOPS > 0 {
-				body["provisioned_iops"] = provisionedIOPS
-			}
-			if customPort > 0 {
-				body["custom_port"] = customPort
-			}
-			if publicAccess {
-				body["publicly_accessible"] = true
-			}
-			if ipv6Enabled {
-				body["ipv6_enabled"] = true
-			}
-			if privateLink {
-				body["private_link_enabled"] = true
-			}
 			if paramGroupID != "" {
 				body["parameter_group_id"] = paramGroupID
 			}
-			if perfInsights {
-				body["performance_insights_enabled"] = true
-			}
 			if auditLogging {
 				body["audit_logging_enabled"] = true
-			}
-			if iamAuth {
-				body["iam_auth_enabled"] = true
-			}
-			if backupRepRegion != "" {
-				body["backup_replication_region"] = backupRepRegion
-			}
-			if autoPauseMinutes > 0 {
-				body["auto_pause_minutes"] = autoPauseMinutes
 			}
 
 			p := findPlan(cmd, c, plan, "vpc")
@@ -519,31 +464,16 @@ Find engines and versions with "pantech db engines", plans with
 	f.StringVar(&version, "version", "", "a version from pantech db engines, e.g. 18 (required)")
 	f.StringVar(&plan, "plan", "", "plan slug, from pantech plans: vCPU, memory and storage (required)")
 	f.StringVar(&fromSnapshot, "from-snapshot", "", "restore data disk from a database snapshot id (snap_...)")
-	f.BoolVar(&encrypted, "encrypted", false, "encrypt the data disk at rest")
-	f.BoolVar(&pitr, "pitr", false, "enable continuous point-in-time recovery archiving")
-	f.StringVar(&restoreFrom, "restore-from", "", "source database id for point-in-time recovery")
-	f.StringVar(&restoreTime, "restore-time", "", "RFC 3339 target timestamp for point-in-time recovery")
 	f.StringVar(&initialDB, "initial-db", "", "initial logical database name (default: defaultdb)")
 	f.StringVar(&timezone, "timezone", "", "default session timezone (default: UTC)")
 	f.IntVar(&backupRetention, "backup-retention-days", 7, "automated backup retention days (0-35)")
-	f.BoolVar(&haEnabled, "ha", false, "enable Multi-AZ high availability with synchronous standby")
 	f.BoolVar(&poolingEnabled, "pooling", false, "enable managed connection pooling")
 	f.StringVar(&poolMode, "pool-mode", "transaction", "connection pooling mode: transaction, session or statement")
 	f.IntVar(&poolSize, "pool-size", 25, "default connection pool size (1-500)")
 	f.BoolVar(&storageAutoscale, "storage-autoscale", false, "automatically grow data volume as disk fills")
 	f.IntVar(&maxStorageGB, "max-storage-gb", 0, "maximum storage cap in GB for autoscaling")
-	f.StringVar(&storageTier, "storage-tier", "", "storage tier: gp_ssd or provisioned_iops")
-	f.IntVar(&provisionedIOPS, "iops", 0, "provisioned IOPS when using provisioned_iops tier")
-	f.IntVar(&customPort, "port", 0, "custom TCP port for the engine (1024-65535)")
-	f.BoolVar(&publicAccess, "public", false, "expose TLS-enforced public endpoint with strict CIDR allowlist")
-	f.BoolVar(&ipv6Enabled, "ipv6", false, "enable IPv6 dual-stack connectivity")
-	f.BoolVar(&privateLink, "private-link", false, "enable cross-VPC private endpoint sharing")
 	f.StringVar(&paramGroupID, "parameter-group", "", "parameter group id (dbpg_...) to attach")
-	f.BoolVar(&perfInsights, "performance-insights", false, "enable Performance Insights query telemetry")
 	f.BoolVar(&auditLogging, "audit-logging", false, "enable database engine audit logging")
-	f.BoolVar(&iamAuth, "iam-auth", false, "enable short-lived IAM token authentication")
-	f.StringVar(&backupRepRegion, "backup-replication-region", "", "secondary region for cross-region backup replication")
-	f.IntVar(&autoPauseMinutes, "auto-pause-minutes", 0, "idle minutes before auto-pausing (0 = disabled)")
 	f.StringVar(&zone, "zone", "", "zone, e.g. af-abj-1 (standard) or af-abj-2 (VPC), from pantech regions (required)")
 	f.StringVar(&subnet, "subnet", "", "VPC subnet, by id or name: required in a VPC zone, not allowed otherwise")
 	f.StringVar(&adminUsername, "admin-username", "", "the admin login: 3 to 32 lowercase letters, digits or underscores, starting with a letter (default: dbadmin)")

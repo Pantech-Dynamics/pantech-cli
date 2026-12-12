@@ -51,6 +51,10 @@ access rules. It is paid for upfront and billed like a VM of the same plan.`,
 		newDBAlertsCmd(a),
 		newDBUsersCmd(a),
 		newDBLogicalCmd(a),
+		newDBReplicasCmd(a),
+		newDBPromoteCmd(a),
+		newDBFailoverCmd(a),
+		newDBPoolingCmd(a),
 		newDBCACertCmd(a),
 		deleteCmd(a, databaseKind, "Its data is erased.", resolveDatabase),
 		newDBAccessRulesCmd(a),
@@ -276,9 +280,11 @@ func connectCommand(d *api.Database) string {
 func newDBCreateCmd(a *app) *cobra.Command {
 	var name, engine, version, plan, zone, subnet, adminUsername, fromSnapshot string
 	var restoreFrom, restoreTime, initialDB, timezone string
+	var poolMode, storageTier string
 	var accessRules []string
-	var storageGB, backupRetention int
+	var storageGB, backupRetention, poolSize, maxStorageGB, provisionedIOPS, customPort int
 	var noAccessRules, passwordStdin, noWait, encrypted, pitr bool
+	var haEnabled, poolingEnabled, storageAutoscale, publicAccess, ipv6Enabled, privateLink bool
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a database",
@@ -378,6 +384,42 @@ Find engines and versions with "pantech db engines", plans with
 			if cmd.Flags().Changed("backup-retention-days") {
 				body["backup_retention_days"] = backupRetention
 			}
+			if haEnabled {
+				body["ha_enabled"] = true
+			}
+			if poolingEnabled {
+				body["pooling_enabled"] = true
+				if poolMode != "" {
+					body["pool_mode"] = poolMode
+				}
+				if poolSize > 0 {
+					body["pool_size"] = poolSize
+				}
+			}
+			if storageAutoscale {
+				body["storage_autoscaling_enabled"] = true
+				if maxStorageGB > 0 {
+					body["max_storage_gb"] = maxStorageGB
+				}
+			}
+			if storageTier != "" {
+				body["storage_tier"] = storageTier
+			}
+			if provisionedIOPS > 0 {
+				body["provisioned_iops"] = provisionedIOPS
+			}
+			if customPort > 0 {
+				body["custom_port"] = customPort
+			}
+			if publicAccess {
+				body["publicly_accessible"] = true
+			}
+			if ipv6Enabled {
+				body["ipv6_enabled"] = true
+			}
+			if privateLink {
+				body["private_link_enabled"] = true
+			}
 
 			p := findPlan(cmd, c, plan, "vpc")
 			if storageGB > 0 {
@@ -457,6 +499,18 @@ Find engines and versions with "pantech db engines", plans with
 	f.StringVar(&initialDB, "initial-db", "", "initial logical database name (default: defaultdb)")
 	f.StringVar(&timezone, "timezone", "", "default session timezone (default: UTC)")
 	f.IntVar(&backupRetention, "backup-retention-days", 7, "automated backup retention days (0-35)")
+	f.BoolVar(&haEnabled, "ha", false, "enable Multi-AZ high availability with synchronous standby")
+	f.BoolVar(&poolingEnabled, "pooling", false, "enable managed connection pooling")
+	f.StringVar(&poolMode, "pool-mode", "transaction", "connection pooling mode: transaction, session or statement")
+	f.IntVar(&poolSize, "pool-size", 25, "default connection pool size (1-500)")
+	f.BoolVar(&storageAutoscale, "storage-autoscale", false, "automatically grow data volume as disk fills")
+	f.IntVar(&maxStorageGB, "max-storage-gb", 0, "maximum storage cap in GB for autoscaling")
+	f.StringVar(&storageTier, "storage-tier", "", "storage tier: gp_ssd or provisioned_iops")
+	f.IntVar(&provisionedIOPS, "iops", 0, "provisioned IOPS when using provisioned_iops tier")
+	f.IntVar(&customPort, "port", 0, "custom TCP port for the engine (1024-65535)")
+	f.BoolVar(&publicAccess, "public", false, "expose TLS-enforced public endpoint with strict CIDR allowlist")
+	f.BoolVar(&ipv6Enabled, "ipv6", false, "enable IPv6 dual-stack connectivity")
+	f.BoolVar(&privateLink, "private-link", false, "enable cross-VPC private endpoint sharing")
 	f.StringVar(&zone, "zone", "", "zone, e.g. af-abj-1 (standard) or af-abj-2 (VPC), from pantech regions (required)")
 	f.StringVar(&subnet, "subnet", "", "VPC subnet, by id or name: required in a VPC zone, not allowed otherwise")
 	f.StringVar(&adminUsername, "admin-username", "", "the admin login: 3 to 32 lowercase letters, digits or underscores, starting with a letter (default: dbadmin)")

@@ -337,6 +337,27 @@ type Database struct {
 	Collation                 *string                            `json:"collation"`
 	Timezone                  *string                            `json:"timezone"`
 	EngineMetricsJSON         *string                            `json:"engine_metrics_json"`
+	PrimaryDatabaseID         *string                            `json:"primary_database_id"`
+	ReplicaRole               string                             `json:"replica_role"`
+	ReplicationLagMS          *int64                             `json:"replication_lag_ms"`
+	ReplicationDelaySeconds   int                                `json:"replication_delay_seconds"`
+	HAEnabled                 bool                               `json:"ha_enabled"`
+	StandbyZoneID             *string                            `json:"standby_zone_id"`
+	LastFailoverAt            *string                            `json:"last_failover_at"`
+	PoolingEnabled            bool                               `json:"pooling_enabled"`
+	PoolMode                  string                             `json:"pool_mode"`
+	PoolSize                  int                                `json:"pool_size"`
+	PooledPort                *int                               `json:"pooled_port"`
+	PooledHostname            *string                            `json:"pooled_hostname"`
+	StorageAutoscalingEnabled bool                               `json:"storage_autoscaling_enabled"`
+	MaxStorageGB              *int                               `json:"max_storage_gb"`
+	StorageTier               string                             `json:"storage_tier"`
+	ProvisionedIOPS           *int                               `json:"provisioned_iops"`
+	CustomPort                *int                               `json:"custom_port"`
+	PubliclyAccessible        bool                               `json:"publicly_accessible"`
+	PublicEndpoint            *string                            `json:"public_endpoint"`
+	IPv6Enabled               bool                               `json:"ipv6_enabled"`
+	PrivateLinkEnabled        bool                               `json:"private_link_enabled"`
 }
 
 type DatabaseOrderAccepted struct {

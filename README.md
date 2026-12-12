@@ -54,8 +54,8 @@ pantech vm list | get | create | start | stop | reboot | delete | ssh | change-s
 pantech vm private-network attach | detach
 pantech vm dynamic-ip get | set | rotate | off
 pantech vm orders list | get
-pantech db engines | list | get | create | start | stop | delete          (alias: database)
-pantech db access-rules set | add | remove | security-groups set | password set | password reset | orders list | get
+pantech db engines | list | get | create | start | stop | reboot | update | resize | delete          (alias: database)
+pantech db ca-certificate | metrics | access-rules set | add | remove | security-groups set | password set | password reset | orders list | get
 pantech db storage resize | snapshots list | get | create | delete
 pantech volumes list | get | create | attach | detach | delete
 pantech snapshots list | get | create | delete

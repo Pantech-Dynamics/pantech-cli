@@ -42,6 +42,11 @@ access rules. It is paid for upfront and billed like a VM of the same plan.`,
 		newDBCreateCmd(a),
 		newDBPowerCmd(a, "start", "Start a stopped database", "", verb{"Starting", "Started"}),
 		newDBPowerCmd(a, "stop", "Stop a running database", "Stop %s? Connections to it are dropped, and it stays billed.", verb{"Stopping", "Stopped"}),
+		newDBPowerCmd(a, "reboot", "Reboot a running database", "Reboot %s? Active connections will drop briefly.", verb{"Rebooting", "Rebooted"}),
+		newDBUpdateCmd(a),
+		newDBResizeCmd(a),
+		newDBMetricsCmd(a),
+		newDBCACertCmd(a),
 		deleteCmd(a, databaseKind, "Its data is erased.", resolveDatabase),
 		newDBAccessRulesCmd(a),
 		newDBSecurityGroupsCmd(a),
@@ -252,13 +257,19 @@ func dbStorage(out *output.Printer, d *api.Database) string {
 
 func connectCommand(d *api.Database) string {
 	if d.Engine == "postgresql" {
-		return fmt.Sprintf("psql \"host=%s port=%d user=%s dbname=postgres sslmode=require\"", *d.Hostname, d.Port, d.AdminUsername)
+		if d.TLSRequired {
+			return fmt.Sprintf("psql \"host=%s port=%d user=%s dbname=defaultdb sslmode=verify-full sslrootcert=pantech-database-ca.pem\"", *d.Hostname, d.Port, d.AdminUsername)
+		}
+		return fmt.Sprintf("psql \"host=%s port=%d user=%s dbname=defaultdb sslmode=require\"", *d.Hostname, d.Port, d.AdminUsername)
+	}
+	if d.TLSRequired {
+		return fmt.Sprintf("mysql -h %s -P %d -u %s -p --ssl-mode=VERIFY_IDENTITY --ssl-ca=pantech-database-ca.pem", *d.Hostname, d.Port, d.AdminUsername)
 	}
 	return fmt.Sprintf("mysql -h %s -P %d -u %s -p", *d.Hostname, d.Port, d.AdminUsername)
 }
 
 func newDBCreateCmd(a *app) *cobra.Command {
-	var name, engine, version, plan, zone, subnet, adminUsername string
+	var name, engine, version, plan, zone, subnet, adminUsername, fromSnapshot string
 	var accessRules []string
 	var storageGB int
 	var noAccessRules, passwordStdin, noWait bool
@@ -337,6 +348,9 @@ Find engines and versions with "pantech db engines", plans with
 				body["storage_gb"] = storageGB
 				size = fmt.Sprintf("%s, %d GB storage", plan, storageGB)
 			}
+			if fromSnapshot != "" {
+				body["source_snapshot_id"] = fromSnapshot
+			}
 
 			p := findPlan(cmd, c, plan, "vpc")
 			if storageGB > 0 {
@@ -408,6 +422,7 @@ Find engines and versions with "pantech db engines", plans with
 	f.StringVar(&engine, "engine", "", "postgresql, mysql or mariadb (required)")
 	f.StringVar(&version, "version", "", "a version from pantech db engines, e.g. 18 (required)")
 	f.StringVar(&plan, "plan", "", "plan slug, from pantech plans: vCPU, memory and storage (required)")
+	f.StringVar(&fromSnapshot, "from-snapshot", "", "restore data disk from a database snapshot id (snap_...)")
 	f.StringVar(&zone, "zone", "", "zone, e.g. af-abj-1 (standard) or af-abj-2 (VPC), from pantech regions (required)")
 	f.StringVar(&subnet, "subnet", "", "VPC subnet, by id or name: required in a VPC zone, not allowed otherwise")
 	f.StringVar(&adminUsername, "admin-username", "", "the admin login: 3 to 32 lowercase letters, digits or underscores, starting with a letter (default: dbadmin)")

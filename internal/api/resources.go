@@ -312,6 +312,16 @@ type Database struct {
 	IgnoredSecurityGroupRules []DatabaseIgnoredSecurityGroupRule `json:"ignored_security_group_rules"`
 	FailureCode               *string                            `json:"failure_code"`
 	CreatedAt                 *string                            `json:"created_at"`
+	TLSRequired               bool                               `json:"tls_required"`
+	DeletionProtection        bool                               `json:"deletion_protection"`
+	Tags                      map[string]string                  `json:"tags"`
+	DiskTotalBytes            *int64                             `json:"disk_total_bytes"`
+	DiskUsedBytes             *int64                             `json:"disk_used_bytes"`
+	DiskAvailBytes            *int64                             `json:"disk_avail_bytes"`
+	DiskUsedPercent           *int                               `json:"disk_used_percent"`
+	DiskMetricsUpdatedAt      *string                            `json:"disk_metrics_updated_at"`
+	PendingPlanID             *string                            `json:"pending_plan_id"`
+	TLSCertificateNotAfter    *string                            `json:"tls_certificate_not_after"`
 }
 
 type DatabaseOrderAccepted struct {

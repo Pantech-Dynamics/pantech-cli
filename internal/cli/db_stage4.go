@@ -1,0 +1,417 @@
+package cli
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/Pantech-Dynamics/pantech-cli/internal/api"
+)
+
+func newDBParamGroupsCmd(a *app) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "param-groups",
+		Short: "Manage reusable database parameter groups",
+	}
+	listCmd := &cobra.Command{
+		Use:   "list",
+		Short: "List parameter groups",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			var resp struct {
+				Groups []struct {
+					ID      string `json:"id"`
+					Name    string `json:"name"`
+					Engine  string `json:"engine"`
+					Version string `json:"version"`
+				} `json:"parameter_groups"`
+			}
+			raw, err := api.Get(ctx(cmd), c, "/database-parameter-groups", &resp)
+			if err != nil {
+				return err
+			}
+			if a.out.JSON {
+				a.out.RawJSON(raw)
+				return nil
+			}
+			if len(resp.Groups) == 0 {
+				a.out.Line("No parameter groups.")
+				return nil
+			}
+			for _, g := range resp.Groups {
+				a.out.Line("%s  %-20s  %s %s", g.ID, g.Name, g.Engine, g.Version)
+			}
+			return nil
+		},
+	}
+	var name, engine, version, desc string
+	var params []string
+	createCmd := &cobra.Command{
+		Use:   "create",
+		Short: "Create a parameter group",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			pm := map[string]string{}
+			for _, kv := range params {
+				if k, v, ok := strings.Cut(kv, "="); ok {
+					pm[strings.TrimSpace(k)] = strings.TrimSpace(v)
+				}
+			}
+			var out map[string]any
+			res, err := c.Do(ctx(cmd), api.Request{
+				Method: http.MethodPost,
+				Path:   "/database-parameter-groups",
+				Body:   map[string]any{"name": name, "engine": engine, "version": version, "description": desc, "parameters": pm},
+			}, &out)
+			if err != nil {
+				return err
+			}
+			if a.out.JSON {
+				a.out.RawJSON(res.Body)
+				return nil
+			}
+			a.out.Success("Created parameter group %s.", name)
+			return nil
+		},
+	}
+	createCmd.Flags().StringVar(&name, "name", "", "group name (required)")
+	createCmd.Flags().StringVar(&engine, "engine", "postgresql", "engine slug")
+	createCmd.Flags().StringVar(&version, "version", "18", "engine version")
+	createCmd.Flags().StringVar(&desc, "description", "", "description")
+	createCmd.Flags().StringArrayVar(&params, "param", nil, "key=value parameter (repeatable)")
+	_ = createCmd.MarkFlagRequired("name")
+
+	var noWait bool
+	delCmd := &cobra.Command{
+		Use:   "delete <group-id>",
+		Short: "Delete a parameter group",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			return a.runWrite(cmd, c, api.Request{
+				Method: http.MethodDelete,
+				Path:   "/database-parameter-groups/" + url.PathEscape(args[0]),
+			}, noWait, verb{"Deleting parameter group", "Deleted parameter group"}, args[0])
+		},
+	}
+	delCmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
+	cmd.AddCommand(listCmd, createCmd, delCmd)
+	return cmd
+}
+
+func newDBExtensionsCmd(a *app) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "extensions",
+		Short: "Manage allowlisted database extensions",
+	}
+	var exts []string
+	var noWait bool
+	setCmd := &cobra.Command{
+		Use:   "set <database>",
+		Short: "Set enabled managed extensions on a database",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			return a.runWrite(cmd, c, api.Request{
+				Method: http.MethodPut,
+				Path:   "/databases/" + id + "/extensions",
+				Body:   map[string]any{"extensions": exts},
+			}, noWait, verb{"Updating extensions on", "Updated extensions on"}, args[0])
+		},
+	}
+	setCmd.Flags().StringSliceVar(&exts, "enable", nil, "comma-separated extension names (e.g. pg_stat_statements,vector)")
+	setCmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
+	cmd.AddCommand(setCmd)
+	return cmd
+}
+
+func newDBInsightsCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "insights <database>",
+		Short: "Show Performance Insights status and top SQL digests",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			var resp struct {
+				Enabled       bool     `json:"enabled"`
+				RetentionDays int      `json:"retention_days"`
+				TopQueries    []string `json:"top_queries"`
+			}
+			raw, err := api.Get(ctx(cmd), c, "/databases/"+id+"/insights", &resp)
+			if err != nil {
+				return err
+			}
+			if a.out.JSON {
+				a.out.RawJSON(raw)
+				return nil
+			}
+			a.out.Line("Performance Insights: enabled=%v retention=%dd queries=%d", resp.Enabled, resp.RetentionDays, len(resp.TopQueries))
+			for _, q := range resp.TopQueries {
+				a.out.Line("  %s", q)
+			}
+			return nil
+		},
+	}
+}
+
+func newDBRecommendationsCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "recommendations <database>",
+		Short: "Show automated operational recommendations",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			var resp struct {
+				Recommendations []struct {
+					Code     string `json:"code"`
+					Severity string `json:"severity"`
+					Title    string `json:"title"`
+				} `json:"recommendations"`
+			}
+			raw, err := api.Get(ctx(cmd), c, "/databases/"+id+"/recommendations", &resp)
+			if err != nil {
+				return err
+			}
+			if a.out.JSON {
+				a.out.RawJSON(raw)
+				return nil
+			}
+			if len(resp.Recommendations) == 0 {
+				a.out.Line("No active recommendations.")
+				return nil
+			}
+			for _, rec := range resp.Recommendations {
+				a.out.Line("[%s] %s: %s", rec.Severity, rec.Code, rec.Title)
+			}
+			return nil
+		},
+	}
+}
+
+func newDBUpgradeCmd(a *app) *cobra.Command {
+	var targetVersion string
+	var noWait bool
+	cmd := &cobra.Command{
+		Use:   "upgrade <database>",
+		Short: "Upgrade a database to a newer major engine version",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			return a.runWrite(cmd, c, api.Request{
+				Method: http.MethodPost,
+				Path:   "/databases/" + id + "/upgrade",
+				Body:   map[string]any{"target_version": targetVersion},
+			}, noWait, verb{"Upgrading", "Upgraded"}, args[0])
+		},
+	}
+	cmd.Flags().StringVar(&targetVersion, "target-version", "", "target major engine version (required)")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
+	_ = cmd.MarkFlagRequired("target-version")
+	return cmd
+}
+
+func newDBBlueGreenCmd(a *app) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "blue-green",
+		Short: "Manage Blue/Green upgrade deployments",
+	}
+	listCmd := &cobra.Command{
+		Use:   "list <database>",
+		Short: "List Blue/Green deployments",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			var resp struct {
+				Deployments []struct {
+					ID                  string `json:"id"`
+					TargetEngineVersion string `json:"target_engine_version"`
+					Status              string `json:"status"`
+				} `json:"deployments"`
+			}
+			raw, err := api.Get(ctx(cmd), c, "/databases/"+id+"/blue-green", &resp)
+			if err != nil {
+				return err
+			}
+			if a.out.JSON {
+				a.out.RawJSON(raw)
+				return nil
+			}
+			if len(resp.Deployments) == 0 {
+				a.out.Line("No Blue/Green deployments.")
+				return nil
+			}
+			for _, d := range resp.Deployments {
+				a.out.Line("%s  target=%s  status=%s", d.ID, d.TargetEngineVersion, d.Status)
+			}
+			return nil
+		},
+	}
+	var targetVer string
+	createCmd := &cobra.Command{
+		Use:   "create <database>",
+		Short: "Create a synchronized Green staging deployment",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			var out map[string]any
+			res, err := c.Do(ctx(cmd), api.Request{
+				Method: http.MethodPost,
+				Path:   "/databases/" + id + "/blue-green",
+				Body:   map[string]any{"target_engine_version": targetVer},
+			}, &out)
+			if err != nil {
+				return err
+			}
+			if a.out.JSON {
+				a.out.RawJSON(res.Body)
+				return nil
+			}
+			a.out.Success("Created Blue/Green deployment targeting version %s.", targetVer)
+			return nil
+		},
+	}
+	createCmd.Flags().StringVar(&targetVer, "target-version", "", "target engine version (required)")
+	_ = createCmd.MarkFlagRequired("target-version")
+
+	var noWait bool
+	switchCmd := &cobra.Command{
+		Use:   "switchover <database> <deployment-id>",
+		Short: "Switch over a Blue/Green deployment to production",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			return a.runWrite(cmd, c, api.Request{
+				Method: http.MethodPost,
+				Path:   "/databases/" + id + "/blue-green/" + url.PathEscape(args[1]) + "/switchover",
+			}, noWait, verb{"Switching over", "Switched over"}, args[0])
+		},
+	}
+	switchCmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
+	cmd.AddCommand(listCmd, createCmd, switchCmd)
+	return cmd
+}
+
+func newDBIAMTokenCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "iam-token <database>",
+		Short: "Mint a short-lived 15-minute IAM database auth token",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			var resp struct {
+				Token     string `json:"token"`
+				ExpiresAt string `json:"expires_at"`
+			}
+			res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodPost, Path: "/databases/" + id + "/iam-token"}, &resp)
+			if err != nil {
+				return err
+			}
+			if a.out.JSON {
+				a.out.RawJSON(res.Body)
+				return nil
+			}
+			a.out.Line("%s", resp.Token)
+			return nil
+		},
+	}
+}
+
+func newDBExportCmd(a *app) *cobra.Command {
+	var bucket, prefix, format string
+	var noWait bool
+	cmd := &cobra.Command{
+		Use:   "export <database>",
+		Short: "Export database to an object storage bucket",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			return a.runWrite(cmd, c, api.Request{
+				Method: http.MethodPost,
+				Path:   "/databases/" + id + "/export",
+				Body:   map[string]any{"bucket_name": bucket, "prefix": prefix, "format": format},
+			}, noWait, verb{"Exporting", "Exported"}, args[0])
+		},
+	}
+	cmd.Flags().StringVar(&bucket, "bucket", "", "destination object storage bucket (required)")
+	cmd.Flags().StringVar(&prefix, "prefix", "", "optional object key prefix")
+	cmd.Flags().StringVar(&format, "format", "sql", "export format: sql or parquet")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
+	_ = cmd.MarkFlagRequired("bucket")
+	return cmd
+}

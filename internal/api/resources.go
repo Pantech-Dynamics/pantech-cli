@@ -356,8 +356,17 @@ type Database struct {
 	CustomPort                *int                               `json:"custom_port"`
 	PubliclyAccessible        bool                               `json:"publicly_accessible"`
 	PublicEndpoint            *string                            `json:"public_endpoint"`
-	IPv6Enabled               bool                               `json:"ipv6_enabled"`
-	PrivateLinkEnabled        bool                               `json:"private_link_enabled"`
+	IPv6Enabled                      bool                               `json:"ipv6_enabled"`
+	PrivateLinkEnabled               bool                               `json:"private_link_enabled"`
+	ParameterGroupID                 *string                            `json:"parameter_group_id"`
+	PendingReboot                    bool                               `json:"pending_reboot"`
+	EnabledExtensions                []string                           `json:"enabled_extensions"`
+	PerformanceInsightsEnabled       bool                               `json:"performance_insights_enabled"`
+	PerformanceInsightsRetentionDays int                                `json:"performance_insights_retention_days"`
+	AuditLoggingEnabled              bool                               `json:"audit_logging_enabled"`
+	IAMAuthEnabled                   bool                               `json:"iam_auth_enabled"`
+	BackupReplicationRegion          *string                            `json:"backup_replication_region"`
+	AutoPauseMinutes                 int                                `json:"auto_pause_minutes"`
 }
 
 type DatabaseOrderAccepted struct {

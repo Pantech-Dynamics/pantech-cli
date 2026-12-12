@@ -55,6 +55,14 @@ access rules. It is paid for upfront and billed like a VM of the same plan.`,
 		newDBPromoteCmd(a),
 		newDBFailoverCmd(a),
 		newDBPoolingCmd(a),
+		newDBParamGroupsCmd(a),
+		newDBExtensionsCmd(a),
+		newDBInsightsCmd(a),
+		newDBRecommendationsCmd(a),
+		newDBUpgradeCmd(a),
+		newDBBlueGreenCmd(a),
+		newDBIAMTokenCmd(a),
+		newDBExportCmd(a),
 		newDBCACertCmd(a),
 		deleteCmd(a, databaseKind, "Its data is erased.", resolveDatabase),
 		newDBAccessRulesCmd(a),
@@ -280,11 +288,12 @@ func connectCommand(d *api.Database) string {
 func newDBCreateCmd(a *app) *cobra.Command {
 	var name, engine, version, plan, zone, subnet, adminUsername, fromSnapshot string
 	var restoreFrom, restoreTime, initialDB, timezone string
-	var poolMode, storageTier string
+	var poolMode, storageTier, paramGroupID, backupRepRegion string
 	var accessRules []string
-	var storageGB, backupRetention, poolSize, maxStorageGB, provisionedIOPS, customPort int
+	var storageGB, backupRetention, poolSize, maxStorageGB, provisionedIOPS, customPort, autoPauseMinutes int
 	var noAccessRules, passwordStdin, noWait, encrypted, pitr bool
 	var haEnabled, poolingEnabled, storageAutoscale, publicAccess, ipv6Enabled, privateLink bool
+	var perfInsights, auditLogging, iamAuth bool
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a database",
@@ -420,6 +429,24 @@ Find engines and versions with "pantech db engines", plans with
 			if privateLink {
 				body["private_link_enabled"] = true
 			}
+			if paramGroupID != "" {
+				body["parameter_group_id"] = paramGroupID
+			}
+			if perfInsights {
+				body["performance_insights_enabled"] = true
+			}
+			if auditLogging {
+				body["audit_logging_enabled"] = true
+			}
+			if iamAuth {
+				body["iam_auth_enabled"] = true
+			}
+			if backupRepRegion != "" {
+				body["backup_replication_region"] = backupRepRegion
+			}
+			if autoPauseMinutes > 0 {
+				body["auto_pause_minutes"] = autoPauseMinutes
+			}
 
 			p := findPlan(cmd, c, plan, "vpc")
 			if storageGB > 0 {
@@ -511,6 +538,12 @@ Find engines and versions with "pantech db engines", plans with
 	f.BoolVar(&publicAccess, "public", false, "expose TLS-enforced public endpoint with strict CIDR allowlist")
 	f.BoolVar(&ipv6Enabled, "ipv6", false, "enable IPv6 dual-stack connectivity")
 	f.BoolVar(&privateLink, "private-link", false, "enable cross-VPC private endpoint sharing")
+	f.StringVar(&paramGroupID, "parameter-group", "", "parameter group id (dbpg_...) to attach")
+	f.BoolVar(&perfInsights, "performance-insights", false, "enable Performance Insights query telemetry")
+	f.BoolVar(&auditLogging, "audit-logging", false, "enable database engine audit logging")
+	f.BoolVar(&iamAuth, "iam-auth", false, "enable short-lived IAM token authentication")
+	f.StringVar(&backupRepRegion, "backup-replication-region", "", "secondary region for cross-region backup replication")
+	f.IntVar(&autoPauseMinutes, "auto-pause-minutes", 0, "idle minutes before auto-pausing (0 = disabled)")
 	f.StringVar(&zone, "zone", "", "zone, e.g. af-abj-1 (standard) or af-abj-2 (VPC), from pantech regions (required)")
 	f.StringVar(&subnet, "subnet", "", "VPC subnet, by id or name: required in a VPC zone, not allowed otherwise")
 	f.StringVar(&adminUsername, "admin-username", "", "the admin login: 3 to 32 lowercase letters, digits or underscores, starting with a letter (default: dbadmin)")

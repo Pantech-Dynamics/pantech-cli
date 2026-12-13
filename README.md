@@ -171,6 +171,13 @@ resize in flight is growing to. Both check the size against the zone's limits
 before anything is sent; when those cannot be read, the API decides. `db snapshots schedule` takes them automatically. `db snapshots` takes crash-consistent snapshots
 of the data disk, billed until deleted.
 
+`pantech db update` sets automated daily backups (`--backup-retention` days,
+0 turns them off; backups up to the database's own storage size are free),
+automatic engine updates in the weekly maintenance window
+(`--auto-minor-upgrade --maintenance-day sun --maintenance-hour 3`) and storage
+autoscaling (`--storage-autoscale`, growing by 10 GB or 10% when less than 10%
+is free, up to `--max-storage-gb`).
+
 `pantech vm private-network attach <vm>` gives a standard VM an interface on
 its zone's private database network and prints the address to allow on a
 database as a `/32` access rule. The VM's security group must allow nothing

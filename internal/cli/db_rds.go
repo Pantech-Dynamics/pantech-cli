@@ -51,12 +51,29 @@ func newDBCACertCmd(a *app) *cobra.Command {
 
 func newDBUpdateCmd(a *app) *cobra.Command {
 	var name string
-	var deletionProtection bool
+	var deletionProtection, autoMinor, autoscale bool
 	var tags []string
+	var maintDay string
+	var maintHour, backupHour, backupRetention, maxStorage int
 	cmd := &cobra.Command{
 		Use:   "update <database>",
-		Short: "Update a database's name, deletion protection or tags",
-		Args:  cobra.ExactArgs(1),
+		Short: "Update a database's name, tags, backups, maintenance window or storage autoscaling",
+		Long: `Update a database's settings. Only the flags you pass change.
+
+Automated backups are taken daily at --backup-hour (UTC) and kept for
+--backup-retention days; 0 turns them off. Backups up to the database's own
+storage size are free; beyond that they are billed per GB-month.
+
+With --auto-minor-upgrade, engine updates are applied in the weekly
+maintenance window (--maintenance-day, --maintenance-hour, UTC).
+
+With --storage-autoscale, storage grows by 10 GB or 10%, whichever is more,
+when less than 10% is free, up to --max-storage-gb (default: the most the
+plan allows). The extra storage is billed at the storage rate.`,
+		Example: `  pantech db update app --backup-retention 7 --backup-hour 2
+  pantech db update app --auto-minor-upgrade --maintenance-day sun --maintenance-hour 3
+  pantech db update app --storage-autoscale --max-storage-gb 200`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -84,8 +101,34 @@ func newDBUpdateCmd(a *app) *cobra.Command {
 				}
 				body["tags"] = m
 			}
+			fl := cmd.Flags()
+			if fl.Changed("maintenance-day") {
+				d, err := parseWeekday(maintDay)
+				if err != nil {
+					return &usageError{err, cmd}
+				}
+				body["maintenance_window_day"] = d
+			}
+			if fl.Changed("maintenance-hour") {
+				body["maintenance_window_hour_utc"] = maintHour
+			}
+			if fl.Changed("auto-minor-upgrade") {
+				body["auto_minor_version_upgrade"] = autoMinor
+			}
+			if fl.Changed("backup-hour") {
+				body["backup_window_hour_utc"] = backupHour
+			}
+			if fl.Changed("backup-retention") {
+				body["backup_retention_days"] = backupRetention
+			}
+			if fl.Changed("storage-autoscale") {
+				body["storage_autoscaling_enabled"] = autoscale
+			}
+			if fl.Changed("max-storage-gb") {
+				body["max_storage_gb"] = maxStorage
+			}
 			if len(body) == 0 {
-				return &usageError{fmt.Errorf("pass at least one of --name, --deletion-protection or --tag"), cmd}
+				return &usageError{fmt.Errorf("pass at least one setting to change (see --help)"), cmd}
 			}
 			var updated api.Database
 			res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodPatch, Path: "/databases/" + id, Body: body}, &updated)
@@ -108,7 +151,28 @@ func newDBUpdateCmd(a *app) *cobra.Command {
 	f.StringVar(&name, "name", "", "new display name")
 	f.BoolVar(&deletionProtection, "deletion-protection", false, "enable or disable server-side deletion protection")
 	f.StringArrayVar(&tags, "tag", nil, "key=value tag (repeatable; replaces all tags)")
+	f.IntVar(&backupRetention, "backup-retention", 0, "days to keep automated daily backups, 0-35 (0 turns them off)")
+	f.IntVar(&backupHour, "backup-hour", 0, "hour the daily backup is taken, 0-23 UTC")
+	f.BoolVar(&autoMinor, "auto-minor-upgrade", false, "apply engine updates automatically in the maintenance window")
+	f.StringVar(&maintDay, "maintenance-day", "", "day of the weekly maintenance window (sun..sat)")
+	f.IntVar(&maintHour, "maintenance-hour", 0, "hour the maintenance window starts, 0-23 UTC")
+	f.BoolVar(&autoscale, "storage-autoscale", false, "grow storage automatically when nearly full")
+	f.IntVar(&maxStorage, "max-storage-gb", 0, "most storage autoscaling grows to, in GB")
 	return cmd
+}
+
+// parseWeekday reads sun..sat (or sunday..saturday, or 0-6) as 0-6.
+func parseWeekday(s string) (int, error) {
+	v := strings.ToLower(strings.TrimSpace(s))
+	if len(v) == 1 && v[0] >= '0' && v[0] <= '6' {
+		return int(v[0] - '0'), nil
+	}
+	for i, d := range []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"} {
+		if len(v) >= 3 && strings.HasPrefix(v, d) {
+			return i, nil
+		}
+	}
+	return 0, fmt.Errorf("--maintenance-day %q: use sun, mon, tue, wed, thu, fri or sat", s)
 }
 
 func newDBResizeCmd(a *app) *cobra.Command {

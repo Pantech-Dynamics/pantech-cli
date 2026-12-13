@@ -16,6 +16,10 @@ release workflow refuses a tag that has no section here.
   `renew` includes it while privacy is on. `pantech domains set --privacy=on` buys a year of privacy where it is
   priced: it asks first with the price, then places the order, paid from credit before privacy is turned on.
   `--privacy=off` stays free.
+- `pantech db update` sets automated daily backups (`--backup-retention`,
+  `--backup-hour`), automatic engine updates in the weekly maintenance window
+  (`--auto-minor-upgrade`, `--maintenance-day`, `--maintenance-hour`) and
+  storage autoscaling (`--storage-autoscale`, `--max-storage-gb`).
 - Managed Databases lifecycle & TLS controls: `pantech db ca-certificate`,
   `pantech db reboot`, `pantech db update` (display name, `--deletion-protection`,
   `--tag`), `pantech db resize` (in-place vertical compute plan scaling),

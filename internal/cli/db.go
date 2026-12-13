@@ -468,7 +468,7 @@ Find engines and versions with "pantech db engines", plans with
 	f.StringVar(&fromSnapshot, "from-snapshot", "", "restore data disk from a database snapshot id (snap_...)")
 	f.StringVar(&initialDB, "initial-db", "", "initial logical database name (default: defaultdb)")
 	f.StringVar(&timezone, "timezone", "", "default session timezone (default: UTC)")
-	f.IntVar(&backupRetention, "backup-retention-days", 7, "automated backup retention days (0-35)")
+	f.IntVar(&backupRetention, "backup-retention-days", 0, "days to keep automated daily backups, 0-35 (0, the default, is off)")
 	f.BoolVar(&poolingEnabled, "pooling", false, "enable managed connection pooling")
 	f.StringVar(&poolMode, "pool-mode", "transaction", "connection pooling mode: transaction, session or statement")
 	f.IntVar(&poolSize, "pool-size", 25, "default connection pool size (1-500)")

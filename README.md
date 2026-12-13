@@ -60,6 +60,7 @@ pantech db storage resize | snapshots list | get | create | delete
 pantech db users create | delete | dbs create | delete | extensions set | param-groups list | create | delete
 pantech db logs | insights | maintenance list | apply | alerts list | set | delete
 pantech db pooling on | off
+pantech db export | exports
 pantech volumes list | get | create | attach | detach | delete
 pantech snapshots list | get | create | delete
 pantech networks list | get | create | delete | subnets list | create | delete

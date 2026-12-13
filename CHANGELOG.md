@@ -40,6 +40,13 @@ release workflow refuses a tag that has no section here.
   pooler's endpoint. `--pooling`, `--pool-mode` and `--pool-size` on
   `pantech db create` are deprecated: pooling is turned on once the database
   runs.
+- Database export: `pantech db export <db>` exports the database's data as a
+  gzip-compressed SQL file and prints a link to download it, valid for 24
+  hours. It asks first, since it is billed once it succeeds (USD 0.011 per GB
+  of the database's data). `--output` also downloads the file, resuming after a
+  dropped connection and checking its SHA-256. `pantech db exports <db>` lists
+  exports; `--download <id>` downloads one. `--bucket`, `--prefix` and
+  `--format` are gone: the export is a download link, SQL only.
 - Dynamic IP kill switch and schedule pause: `pantech vm dynamic-ip set` accepts
   `--fallback static|block` (fail-closed kill switch, requires Pantech agent
   0.5.3+) and `--pause` / `--resume` to hold the current dynamic IP without

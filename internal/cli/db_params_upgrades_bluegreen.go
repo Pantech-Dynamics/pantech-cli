@@ -398,34 +398,3 @@ func newDBIAMTokenCmd(a *app) *cobra.Command {
 		},
 	}
 }
-
-func newDBExportCmd(a *app) *cobra.Command {
-	var bucket, prefix, format string
-	var noWait bool
-	cmd := &cobra.Command{
-		Use:   "export <database>",
-		Short: "Export database to an object storage bucket",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := a.client()
-			if err != nil {
-				return err
-			}
-			id, err := resolveDatabase(cmd, c, args[0])
-			if err != nil {
-				return err
-			}
-			return a.runWrite(cmd, c, api.Request{
-				Method: http.MethodPost,
-				Path:   "/databases/" + id + "/export",
-				Body:   map[string]any{"bucket_name": bucket, "prefix": prefix, "format": format},
-			}, noWait, verb{"Exporting", "Exported"}, args[0])
-		},
-	}
-	cmd.Flags().StringVar(&bucket, "bucket", "", "destination object storage bucket (required)")
-	cmd.Flags().StringVar(&prefix, "prefix", "", "optional object key prefix")
-	cmd.Flags().StringVar(&format, "format", "sql", "export format: sql or parquet")
-	cmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
-	_ = cmd.MarkFlagRequired("bucket")
-	return cmd
-}

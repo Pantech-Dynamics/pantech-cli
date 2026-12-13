@@ -32,8 +32,14 @@ release workflow refuses a tag that has no section here.
   attached with `pantech db update`), `pantech db logs` (`error` or `slow`,
   live from the server), `pantech db insights` (top queries),
   `pantech db maintenance list|apply` (engine updates found on the server) and
-  `pantech db alerts list|set|delete`. `pantech db pooling set` reports that
-  pooling is not available yet.
+  `pantech db alerts list|set|delete`.
+- Connection pooling: `pantech db pooling on <db>` (`--mode transaction|session`,
+  `--size`) starts the pooler on the database's server, port 6432 on PostgreSQL
+  and 6033 on MySQL and MariaDB, and asks first since it is billed while it
+  runs; `pantech db pooling off <db>` stops it. `pantech db get` shows the
+  pooler's endpoint. `--pooling`, `--pool-mode` and `--pool-size` on
+  `pantech db create` are deprecated: pooling is turned on once the database
+  runs.
 - Dynamic IP kill switch and schedule pause: `pantech vm dynamic-ip set` accepts
   `--fallback static|block` (fail-closed kill switch, requires Pantech agent
   0.5.3+) and `--pause` / `--resume` to hold the current dynamic IP without

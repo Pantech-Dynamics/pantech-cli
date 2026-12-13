@@ -152,35 +152,79 @@ func newDBFailoverCmd(a *app) *cobra.Command {
 func newDBPoolingCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pooling",
-		Short: "Configure managed connection pooling (PgBouncer / ProxySQL)",
+		Short: "Turn the database's connection pooler on or off",
+		Long: `The connection pooler runs on the database's own server: port 6432 on
+PostgreSQL, 6033 on MySQL and MariaDB, at the database's hostname, with the
+same logins and TLS. It is billed while it runs: the database's vCPUs, at
+least 2, at USD 0.0165 per vCPU-hour.`,
 	}
-	var enabled, noWait bool
-	var mode string
-	var size int
-	setCmd := &cobra.Command{
-		Use:   "set <database>",
-		Short: "Enable, update, or disable managed connection pooling",
+	// pooling sends the request and waits for the server to apply it.
+	pooling := func(cmd *cobra.Command, name string, enabled bool, mode string, size int, noWait bool) error {
+		c, err := a.client()
+		if err != nil {
+			return err
+		}
+		id, err := resolveDatabase(cmd, c, name)
+		if err != nil {
+			return err
+		}
+		if enabled {
+			if err := a.confirm(fmt.Sprintf("Turn on connection pooling for %s? It is billed while it runs: the database's vCPUs (at least 2) at USD 0.0165 per vCPU-hour.", name)); err != nil {
+				return err
+			}
+		}
+		body := map[string]any{"enabled": enabled}
+		if mode != "" {
+			body["pool_mode"] = mode
+		}
+		if size > 0 {
+			body["pool_size"] = size
+		}
+		v := verb{"Turning off connection pooling on", "Turned off connection pooling on"}
+		if enabled {
+			v = verb{"Turning on connection pooling on", "Turned on connection pooling on"}
+		}
+		return a.runWrite(cmd, c, api.Request{Method: http.MethodPut, Path: "/databases/" + id + "/pooling", Body: body}, noWait, v, name)
+	}
+
+	var onNoWait, offNoWait, setNoWait, enabled bool
+	var onMode, setMode string
+	var onSize, setSize int
+	onCmd := &cobra.Command{
+		Use:   "on <database>",
+		Short: "Start the pooler, or change its mode or pool size",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := a.client()
-			if err != nil {
-				return err
-			}
-			id, err := resolveDatabase(cmd, c, args[0])
-			if err != nil {
-				return err
-			}
-			return a.runWrite(cmd, c, api.Request{
-				Method: http.MethodPut,
-				Path:   "/databases/" + id + "/pooling",
-				Body:   map[string]any{"enabled": enabled, "pool_mode": mode, "pool_size": size},
-			}, noWait, verb{"Updating connection pooling on", "Updated connection pooling on"}, args[0])
+			return pooling(cmd, args[0], true, onMode, onSize, onNoWait)
 		},
 	}
-	setCmd.Flags().BoolVar(&enabled, "enabled", true, "enable or disable connection pooling")
-	setCmd.Flags().StringVar(&mode, "mode", "transaction", "pool mode: transaction, session or statement")
-	setCmd.Flags().IntVar(&size, "size", 25, "default server pool size (1-500)")
-	setCmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
-	cmd.AddCommand(setCmd)
+	onCmd.Flags().StringVar(&onMode, "mode", "", "transaction (the default) or session")
+	onCmd.Flags().IntVar(&onSize, "size", 0, "server connections per database and login, 1-500 (default 25)")
+	onCmd.Flags().BoolVar(&onNoWait, "no-wait", false, "return once accepted")
+
+	offCmd := &cobra.Command{
+		Use:   "off <database>",
+		Short: "Stop the pooler and close its port",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return pooling(cmd, args[0], false, "", 0, offNoWait)
+		},
+	}
+	offCmd.Flags().BoolVar(&offNoWait, "no-wait", false, "return once accepted")
+
+	setCmd := &cobra.Command{
+		Use:    "set <database>",
+		Short:  "Turn connection pooling on or off (same as on and off)",
+		Hidden: true,
+		Args:   cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return pooling(cmd, args[0], enabled, setMode, setSize, setNoWait)
+		},
+	}
+	setCmd.Flags().BoolVar(&enabled, "enabled", true, "turn connection pooling on (true) or off (false)")
+	setCmd.Flags().StringVar(&setMode, "mode", "", "transaction (the default) or session")
+	setCmd.Flags().IntVar(&setSize, "size", 0, "server connections per database and login, 1-500 (default 25)")
+	setCmd.Flags().BoolVar(&setNoWait, "no-wait", false, "return once accepted")
+	cmd.AddCommand(onCmd, offCmd, setCmd)
 	return cmd
 }

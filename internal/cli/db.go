@@ -248,6 +248,9 @@ func dbDetail(out *output.Printer, d *api.Database) output.Detail {
 		}
 		det.Sections = append(det.Sections[:2], append([][]output.Pair{applied}, det.Sections[2:]...)...)
 	}
+	if p := dbPooler(out, d); p != "" {
+		det.Sections[1] = append(det.Sections[1], output.Pair{"Pooler", p})
+	}
 	if d.FailureCode != nil && *d.FailureCode != "" {
 		det.Sections = append(det.Sections, []output.Pair{{"Failed", *d.FailureCode}})
 	}
@@ -255,6 +258,19 @@ func dbDetail(out *output.Printer, d *api.Database) output.Detail {
 		det.Next = [][2]string{{"Connect", connectCommand(d)}}
 	}
 	return det
+}
+
+// dbPooler is the connection pooler's endpoint while it runs, "starting"
+// while it is asked for and not running yet, and "" when it is off.
+func dbPooler(out *output.Printer, d *api.Database) string {
+	if d.PooledPort != nil && *d.PooledPort > 0 {
+		host := output.Or(d.Hostname)
+		return fmt.Sprintf("%s:%d", host, *d.PooledPort) + out.Dim(fmt.Sprintf(" (%s, %d per login)", d.PoolMode, d.PoolSize))
+	}
+	if d.PoolingEnabled {
+		return out.Dim("starting")
+	}
+	return ""
 }
 
 func dbStorage(out *output.Printer, d *api.Database) string {
@@ -374,13 +390,7 @@ Find engines and versions with "pantech db engines", plans with
 				body["backup_retention_days"] = backupRetention
 			}
 			if poolingEnabled {
-				body["pooling_enabled"] = true
-				if poolMode != "" {
-					body["pool_mode"] = poolMode
-				}
-				if poolSize > 0 {
-					body["pool_size"] = poolSize
-				}
+				return fmt.Errorf("connection pooling is turned on once the database is running: pantech db pooling on <database>")
 			}
 			if storageAutoscale {
 				body["storage_autoscaling_enabled"] = true
@@ -469,9 +479,12 @@ Find engines and versions with "pantech db engines", plans with
 	f.StringVar(&initialDB, "initial-db", "", "initial logical database name (default: defaultdb)")
 	f.StringVar(&timezone, "timezone", "", "default session timezone (default: UTC)")
 	f.IntVar(&backupRetention, "backup-retention-days", 0, "days to keep automated daily backups, 0-35 (0, the default, is off)")
-	f.BoolVar(&poolingEnabled, "pooling", false, "enable managed connection pooling")
-	f.StringVar(&poolMode, "pool-mode", "transaction", "connection pooling mode: transaction, session or statement")
-	f.IntVar(&poolSize, "pool-size", 25, "default connection pool size (1-500)")
+	f.BoolVar(&poolingEnabled, "pooling", false, "turn on connection pooling")
+	f.StringVar(&poolMode, "pool-mode", "", "connection pooling mode")
+	f.IntVar(&poolSize, "pool-size", 0, "connection pool size")
+	for _, name := range []string{"pooling", "pool-mode", "pool-size"} {
+		_ = f.MarkDeprecated(name, "turn pooling on once the database runs, with pantech db pooling on")
+	}
 	f.BoolVar(&storageAutoscale, "storage-autoscale", false, "automatically grow data volume as disk fills")
 	f.IntVar(&maxStorageGB, "max-storage-gb", 0, "maximum storage cap in GB for autoscaling")
 	f.StringVar(&paramGroupID, "parameter-group", "", "parameter group id (dbpg_...) to attach")

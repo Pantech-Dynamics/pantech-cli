@@ -304,11 +304,11 @@ func connectCommand(d *api.Database) string {
 func newDBCreateCmd(a *app) *cobra.Command {
 	var name, engine, version, plan, zone, subnet, adminUsername, fromSnapshot string
 	var initialDB, timezone string
-	var poolMode, paramGroupID string
+	var poolMode, paramGroupID, restoreFrom, restoreTime, storageTier string
 	var accessRules []string
-	var storageGB, backupRetention, poolSize, maxStorageGB int
+	var storageGB, backupRetention, poolSize, maxStorageGB, provisionedIOPS, autoPauseMinutes int
 	var noAccessRules, passwordStdin, noWait bool
-	var poolingEnabled, storageAutoscale, auditLogging, standby bool
+	var poolingEnabled, storageAutoscale, auditLogging, standby, encrypted, pitr bool
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a database",
@@ -411,6 +411,27 @@ Find engines and versions with "pantech db engines", plans with
 			if auditLogging {
 				body["audit_logging_enabled"] = true
 			}
+			if encrypted {
+				body["encrypted"] = true
+			}
+			if pitr {
+				body["pitr_enabled"] = true
+			}
+			if restoreFrom != "" {
+				body["restore_from_database_id"] = restoreFrom
+			}
+			if restoreTime != "" {
+				body["restore_target_time"] = restoreTime
+			}
+			if storageTier != "" {
+				body["storage_tier"] = storageTier
+			}
+			if provisionedIOPS > 0 {
+				body["provisioned_iops"] = provisionedIOPS
+			}
+			if autoPauseMinutes > 0 {
+				body["auto_pause_minutes"] = autoPauseMinutes
+			}
 			if standby {
 				body["ha_enabled"] = true
 			}
@@ -501,7 +522,14 @@ Find engines and versions with "pantech db engines", plans with
 	f.BoolVar(&storageAutoscale, "storage-autoscale", false, "automatically grow data volume as disk fills")
 	f.IntVar(&maxStorageGB, "max-storage-gb", 0, "maximum storage cap in GB for autoscaling")
 	f.StringVar(&paramGroupID, "parameter-group", "", "parameter group id (dbpg_...) to attach")
-	f.BoolVar(&auditLogging, "audit-logging", false, "enable database engine audit logging")
+	f.BoolVar(&auditLogging, "audit-logging", false, "enable database engine audit logging (pgaudit on PG, server_audit on MariaDB, general query log on MySQL)")
+	f.BoolVar(&encrypted, "encrypted", false, "encrypt the data volume at rest using in-guest LUKS2 with platform key unlock")
+	f.BoolVar(&pitr, "pitr", false, "enable continuous point-in-time recovery archiving")
+	f.StringVar(&restoreFrom, "restore-from", "", "source database id for point-in-time recovery")
+	f.StringVar(&restoreTime, "restore-time", "", "RFC 3339 target timestamp for point-in-time recovery")
+	f.StringVar(&storageTier, "storage-tier", "", "storage tier: gp_ssd or provisioned_iops")
+	f.IntVar(&provisionedIOPS, "iops", 0, "provisioned IOPS when using provisioned_iops tier (500-50000)")
+	f.IntVar(&autoPauseMinutes, "auto-pause-minutes", 0, "idle minutes before automatically stopping the database (0 = disabled)")
 	f.BoolVar(&standby, "standby", false, "keep a standby on another server host to fail over to (pantech db failover); billed as a second database, not in VPC zones")
 	f.StringVar(&zone, "zone", "", "zone, e.g. af-abj-1 (standard) or af-abj-2 (VPC), from pantech regions (required)")
 	f.StringVar(&subnet, "subnet", "", "VPC subnet, by id or name: required in a VPC zone, not allowed otherwise")

@@ -9,6 +9,9 @@ release workflow refuses a tag that has no section here.
 
 ## v0.19.0 — 2026-12-16
 
+- `pantech db replicas list|create`, `pantech db promote`: read replicas on another server, and making one a standalone database.
+- `pantech db create --standby` and `pantech db failover`: a standby on another server host, billed as a second database, and moving the database onto it.
+
 ### Added
 
 - Domain privacy priced on its own: `pantech domains tlds` shows privacy's price a year (or "included" / "always

@@ -53,6 +53,9 @@ access rules. It is paid for upfront and billed like a VM of the same plan.`,
 		newDBUsersCmd(a),
 		newDBLogicalCmd(a),
 		newDBPoolingCmd(a),
+		newDBReplicasCmd(a),
+		newDBPromoteCmd(a),
+		newDBFailoverCmd(a),
 		newDBExportCmd(a),
 		newDBExportsCmd(a),
 		newDBParamGroupsCmd(a),
@@ -304,7 +307,7 @@ func newDBCreateCmd(a *app) *cobra.Command {
 	var accessRules []string
 	var storageGB, backupRetention, poolSize, maxStorageGB int
 	var noAccessRules, passwordStdin, noWait bool
-	var poolingEnabled, storageAutoscale, auditLogging bool
+	var poolingEnabled, storageAutoscale, auditLogging, standby bool
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a database",
@@ -407,6 +410,9 @@ Find engines and versions with "pantech db engines", plans with
 			if auditLogging {
 				body["audit_logging_enabled"] = true
 			}
+			if standby {
+				body["ha_enabled"] = true
+			}
 
 			p := findPlan(cmd, c, plan, "vpc")
 			if storageGB > 0 {
@@ -426,6 +432,9 @@ Find engines and versions with "pantech db engines", plans with
 					amount = "from " + price
 				}
 				question = fmt.Sprintf("Create database %s (%s %s, %s) for %s a month?", name, engine, version, size, amount)
+			}
+			if standby {
+				question = strings.TrimSuffix(question, "?") + ", plus a standby on another server host billed at the same rate?"
 			}
 			if err := a.confirm(question); err != nil {
 				return err
@@ -492,6 +501,7 @@ Find engines and versions with "pantech db engines", plans with
 	f.IntVar(&maxStorageGB, "max-storage-gb", 0, "maximum storage cap in GB for autoscaling")
 	f.StringVar(&paramGroupID, "parameter-group", "", "parameter group id (dbpg_...) to attach")
 	f.BoolVar(&auditLogging, "audit-logging", false, "enable database engine audit logging")
+	f.BoolVar(&standby, "standby", false, "keep a standby on another server host to fail over to (pantech db failover); billed as a second database, not in VPC zones")
 	f.StringVar(&zone, "zone", "", "zone, e.g. af-abj-1 (standard) or af-abj-2 (VPC), from pantech regions (required)")
 	f.StringVar(&subnet, "subnet", "", "VPC subnet, by id or name: required in a VPC zone, not allowed otherwise")
 	f.StringVar(&adminUsername, "admin-username", "", "the admin login: 3 to 32 lowercase letters, digits or underscores, starting with a letter (default: dbadmin)")

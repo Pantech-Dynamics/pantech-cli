@@ -12,7 +12,13 @@ import (
 func newDBReplicasCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "replicas",
-		Short: "List and create in-region read replicas",
+		Short: "List and create read replicas",
+		Long: `A read replica is a database of its own, with its own hostname, that copies
+a database and then follows it, read only, on a different server. It has its
+primary's engine, version, zone, network, admin login and password, and starts
+with its primary's access rules. It is billed like any database of its plan.
+A database with read replicas cannot be deleted until they are promoted or
+deleted.`,
 	}
 	listCmd := &cobra.Command{
 		Use:   "list <database>",
@@ -58,7 +64,7 @@ func newDBReplicasCmd(a *app) *cobra.Command {
 	var noWait bool
 	createCmd := &cobra.Command{
 		Use:   "create <primary-database>",
-		Short: "Create an asynchronous read replica of a primary database",
+		Short: "Create a read replica of a database",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
@@ -76,6 +82,9 @@ func newDBReplicasCmd(a *app) *cobra.Command {
 			if delaySeconds > 0 {
 				body["replication_delay_seconds"] = delaySeconds
 			}
+			if err := a.confirm(fmt.Sprintf("Create read replica %s of %s? It is billed like any database of its plan.", name, args[0])); err != nil {
+				return err
+			}
 			return a.runWrite(cmd, c, api.Request{
 				Method: http.MethodPost,
 				Path:   "/databases/" + id + "/replicas",
@@ -85,7 +94,8 @@ func newDBReplicasCmd(a *app) *cobra.Command {
 	}
 	createCmd.Flags().StringVar(&name, "name", "", "replica name (required)")
 	createCmd.Flags().StringVar(&planSlug, "plan", "", "optional compute plan slug")
-	createCmd.Flags().IntVar(&delaySeconds, "delay-seconds", 0, "optional replication apply delay in seconds")
+	createCmd.Flags().IntVar(&delaySeconds, "delay-seconds", 0, "replication apply delay in seconds (not available yet)")
+	_ = createCmd.Flags().MarkHidden("delay-seconds")
 	createCmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
 	_ = createCmd.MarkFlagRequired("name")
 
@@ -97,7 +107,7 @@ func newDBPromoteCmd(a *app) *cobra.Command {
 	var noWait bool
 	cmd := &cobra.Command{
 		Use:   "promote <replica>",
-		Short: "Promote a read replica to a standalone writable primary",
+		Short: "Make a read replica a standalone, writable database",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
@@ -108,7 +118,7 @@ func newDBPromoteCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.confirm(fmt.Sprintf("Promote read replica %s to standalone primary? Replication will stop.", args[0])); err != nil {
+			if err := a.confirm(fmt.Sprintf("Promote read replica %s? It stops following its primary for good: later writes to the primary are not copied to it.", args[0])); err != nil {
 				return err
 			}
 			return a.runWrite(cmd, c, api.Request{
@@ -125,8 +135,15 @@ func newDBFailoverCmd(a *app) *cobra.Command {
 	var noWait bool
 	cmd := &cobra.Command{
 		Use:   "failover <database>",
-		Short: "Trigger manual failover on a Multi-AZ HA database",
-		Args:  cobra.ExactArgs(1),
+		Short: "Move a database onto its standby",
+		Long: `Moves a database created with --standby onto its standby, a copy on another
+server host in the same zone. The database stops taking writes, the standby
+takes over everything written until then, and the hostname, password and
+access rules move to it. Connections drop once; clients reconnect to the same
+hostname. A new standby is then built in the background.
+
+A standby protects against a server host failing, not the loss of a zone.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -136,7 +153,7 @@ func newDBFailoverCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.confirm(fmt.Sprintf("Trigger failover on %s? Connections will briefly reconnect to the standby.", args[0])); err != nil {
+			if err := a.confirm(fmt.Sprintf("Fail %s over to its standby? Every connection drops once.", args[0])); err != nil {
 				return err
 			}
 			return a.runWrite(cmd, c, api.Request{

@@ -270,16 +270,20 @@ func newDBBlueGreenCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "blue-green",
 		Short: "Change a database with one short interruption",
-		Long: `A blue-green deployment builds a green copy of a database with a change: another
-plan, another parameter group, or just a fresh server. The green follows every
-write until you switch over, and you can test it on its own hostname first.
+		Long: `A blue-green deployment builds a green copy of a database with a change: a newer
+engine version, another plan, another parameter group, or just a fresh server.
+The green follows every write until you switch over, and you can test it on its
+own hostname first.
 
 The switchover pauses writes briefly while the green catches up and takes
 over; the database keeps its id, hostname and password. The old server is kept
 stopped for 24 hours, then deleted. The green is billed by the hour at its
 plan's rate until it is switched in or cancelled.
 
-The engine version cannot change this way yet.`,
+A version upgrade (--engine-version) cannot be undone with your new data: the
+old server keeps the data as it was at the switchover. While the green
+follows a PostgreSQL database, a schema change stops it until the same change
+is made on the green, so make schema changes before or after.`,
 	}
 	listCmd := &cobra.Command{
 		Use:   "list <database>",
@@ -317,18 +321,23 @@ The engine version cannot change this way yet.`,
 			}
 			rows := make([][]string, 0, len(resp.Deployments))
 			for _, d := range resp.Deployments {
-				rows = append(rows, []string{d.ID, d.Status, dash(d.TargetPlanID), dash(d.GreenHostname), dash(d.RetainedUntil)})
+				status := d.Status
+				if d.FailureCode != "" {
+					status += " (" + d.FailureCode + ")"
+				}
+				rows = append(rows, []string{d.ID, status, dash(d.TargetEngineVersion), dash(d.TargetPlanID), dash(d.GreenHostname), dash(d.RetainedUntil)})
 			}
-			a.out.Table([]string{"ID", "STATUS", "PLAN", "GREEN HOSTNAME", "OLD SERVER KEPT UNTIL"}, rows)
+			a.out.Table([]string{"ID", "STATUS", "VERSION", "PLAN", "GREEN HOSTNAME", "OLD SERVER KEPT UNTIL"}, rows)
 			return nil
 		},
 	}
-	var plan, group string
+	var plan, group, version string
 	createCmd := &cobra.Command{
 		Use:   "create <database>",
-		Short: "Build a green copy with a new plan or parameter group",
+		Short: "Build a green copy with a newer version, a new plan or parameter group",
 		Example: `  pantech db blue-green create orders --plan db-large
-  pantech db blue-green create orders --param-group dbpg_...`,
+  pantech db blue-green create orders --param-group dbpg_...
+  pantech db blue-green create orders --engine-version 9.7`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
@@ -348,6 +357,9 @@ The engine version cannot change this way yet.`,
 			}
 			if group != "" {
 				body["target_parameter_group_id"] = group
+			}
+			if version != "" {
+				body["target_engine_version"] = version
 			}
 			var out blueGreenDeployment
 			res, err := c.Do(ctx(cmd), api.Request{
@@ -369,6 +381,7 @@ The engine version cannot change this way yet.`,
 	}
 	createCmd.Flags().StringVar(&plan, "plan", "", "the green's plan (default: the database's own)")
 	createCmd.Flags().StringVar(&group, "param-group", "", "the green's parameter group id (default: the database's own)")
+	createCmd.Flags().StringVar(&version, "engine-version", "", "a newer engine version for the green (default: the database's own)")
 
 	var noWait bool
 	switchCmd := &cobra.Command{
@@ -436,11 +449,13 @@ then no way back.`,
 
 // blueGreenDeployment is the API's blue-green deployment, the fields shown.
 type blueGreenDeployment struct {
-	ID            string `json:"id"`
-	Status        string `json:"status"`
-	TargetPlanID  string `json:"target_plan_id"`
-	GreenHostname string `json:"green_hostname"`
-	RetainedUntil string `json:"retained_until"`
+	ID                  string `json:"id"`
+	Status              string `json:"status"`
+	TargetEngineVersion string `json:"target_engine_version"`
+	TargetPlanID        string `json:"target_plan_id"`
+	GreenHostname       string `json:"green_hostname"`
+	RetainedUntil       string `json:"retained_until"`
+	FailureCode         string `json:"failure_code"`
 }
 
 func newDBIAMTokenCmd(a *app) *cobra.Command {

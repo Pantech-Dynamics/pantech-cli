@@ -62,3 +62,27 @@ func TestDBBlueGreenList(t *testing.T) {
 		t.Fatalf("list = %q", r.stdout)
 	}
 }
+
+// A version upgrade sends the version; the list shows it, and a failed
+// deployment's reason.
+func TestDBBlueGreenVersionUpgrade(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	failed := strings.Replace(strings.Replace(blueGreenBody, `"18"`, `"19"`, 1), `"provisioning"`, `"failed","failure_code":"DATABASE_UPGRADE_LARGE_OBJECTS"`, 1)
+	f.on("GET /databases/db_1", 200, dbBody).on("POST /databases/db_1/blue-green", 202, blueGreenBody).
+		on("GET /databases/db_1/blue-green", 200, `{"deployments":[`+failed+`]}`)
+	if r := run(t, srv, "", "db", "blue-green", "create", "db_1", "--engine-version", "19", "--yes"); r.err != nil {
+		t.Fatal(r.err)
+	}
+	if got := f.sentJSON("POST", "/databases/db_1/blue-green"); got["target_engine_version"] != "19" || len(got) != 1 {
+		t.Fatalf("body = %v", got)
+	}
+	r := run(t, srv, "", "db", "blue-green", "list", "db_1")
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	for _, want := range []string{"VERSION", "19", "failed (DATABASE_UPGRADE_LARGE_OBJECTS)"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("list output lacks %q:\n%s", want, r.stdout)
+		}
+	}
+}

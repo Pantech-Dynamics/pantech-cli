@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -368,11 +369,26 @@ func newDBBlueGreenCmd(a *app) *cobra.Command {
 }
 
 func newDBIAMTokenCmd(a *app) *cobra.Command {
-	return &cobra.Command{
+	var user string
+	cmd := &cobra.Command{
 		Use:   "iam-token <database>",
-		Short: "Mint a short-lived 15-minute IAM database auth token",
-		Args:  cobra.ExactArgs(1),
+		Short: "Get a 15-minute login that acts as one of a database's users",
+		Long: `Make a login on the database that acts as --user and stops working
+15 minutes later. Connect over TLS with the printed login as the user name
+and the token as the password. Sessions open when it expires keep running.
+
+The database must be running with temporary logins on
+("pantech db update <database> --temporary-logins"). The token is shown
+once; each call makes a new login, and each is recorded.
+
+With --quiet only the token is printed, for a password variable.`,
+		Example: `  pantech db iam-token app --user app
+  PGPASSWORD=$(pantech db iam-token app --user app -q) psql "host=... user=..."`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(user) == "" {
+				return &usageError{fmt.Errorf("--user is required: the database user the login acts as"), cmd}
+			}
 			c, err := a.client()
 			if err != nil {
 				return err
@@ -382,19 +398,35 @@ func newDBIAMTokenCmd(a *app) *cobra.Command {
 				return err
 			}
 			var resp struct {
-				Token     string `json:"token"`
-				ExpiresAt string `json:"expires_at"`
+				Login        string `json:"login"`
+				Token        string `json:"token"`
+				DatabaseUser string `json:"database_user"`
+				ExpiresAt    string `json:"expires_at"`
 			}
-			res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodPost, Path: "/databases/" + id + "/iam-token"}, &resp)
+			// No Idempotency-Key and no retry: the token is not kept to
+			// replay, so a retried request would make a second login.
+			res, err := c.Do(ctx(cmd), api.Request{
+				Method: http.MethodPost, Path: "/databases/" + id + "/iam-token",
+				Body:             map[string]any{"database_user": strings.TrimSpace(user)},
+				NoIdempotencyKey: true, NoRetry: true,
+			}, &resp)
 			if err != nil {
 				return err
 			}
-			if a.out.JSON {
+			switch {
+			case a.out.JSON:
 				a.out.RawJSON(res.Body)
-				return nil
+			case a.out.Quiet:
+				a.out.Line("%s", resp.Token)
+			default:
+				a.out.Line("login:      %s", resp.Login)
+				a.out.Line("token:      %s", resp.Token)
+				a.out.Line("acts as:    %s", resp.DatabaseUser)
+				a.out.Line("expires at: %s", resp.ExpiresAt)
 			}
-			a.out.Line("%s", resp.Token)
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&user, "user", "", "the database user the login acts as (required)")
+	return cmd
 }

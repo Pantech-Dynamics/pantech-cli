@@ -51,7 +51,7 @@ func newDBCACertCmd(a *app) *cobra.Command {
 
 func newDBUpdateCmd(a *app) *cobra.Command {
 	var name string
-	var deletionProtection, autoMinor, autoscale bool
+	var deletionProtection, autoMinor, autoscale, tempLogins bool
 	var tags []string
 	var maintDay string
 	var maintHour, backupHour, backupRetention, maxStorage int
@@ -69,7 +69,10 @@ maintenance window (--maintenance-day, --maintenance-hour, UTC).
 
 With --storage-autoscale, storage grows by 10 GB or 10%, whichever is more,
 when less than 10% is free, up to --max-storage-gb (default: the most the
-plan allows). The extra storage is billed at the storage rate.`,
+plan allows). The extra storage is billed at the storage rate.
+
+With --temporary-logins, "pantech db iam-token" can make 15-minute logins
+for the database.`,
 		Example: `  pantech db update app --backup-retention 7 --backup-hour 2
   pantech db update app --auto-minor-upgrade --maintenance-day sun --maintenance-hour 3
   pantech db update app --storage-autoscale --max-storage-gb 200`,
@@ -127,6 +130,9 @@ plan allows). The extra storage is billed at the storage rate.`,
 			if fl.Changed("max-storage-gb") {
 				body["max_storage_gb"] = maxStorage
 			}
+			if fl.Changed("temporary-logins") {
+				body["iam_auth_enabled"] = tempLogins
+			}
 			if len(body) == 0 {
 				return &usageError{fmt.Errorf("pass at least one setting to change (see --help)"), cmd}
 			}
@@ -158,6 +164,7 @@ plan allows). The extra storage is billed at the storage rate.`,
 	f.IntVar(&maintHour, "maintenance-hour", 0, "hour the maintenance window starts, 0-23 UTC")
 	f.BoolVar(&autoscale, "storage-autoscale", false, "grow storage automatically when nearly full")
 	f.IntVar(&maxStorage, "max-storage-gb", 0, "most storage autoscaling grows to, in GB")
+	f.BoolVar(&tempLogins, "temporary-logins", false, "allow 15-minute logins from \"pantech db iam-token\"")
 	return cmd
 }
 

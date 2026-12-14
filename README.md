@@ -180,6 +180,13 @@ automatic engine updates in the weekly maintenance window
 autoscaling (`--storage-autoscale`, growing by 10 GB or 10% when less than 10%
 is free, up to `--max-storage-gb`).
 
+`pantech db iam-token <db> --user app` makes a login that acts as the database
+user `app` and stops working 15 minutes later: connect over TLS with the
+printed login as the user name and the token as the password. It needs
+temporary logins on (`pantech db update <db> --temporary-logins`). The token is
+shown once; `-q` prints it alone, for a password variable. Each call makes a
+new login and is never retried.
+
 `pantech vm private-network attach <vm>` gives a standard VM an interface on
 its zone's private database network and prints the address to allow on a
 database as a `/32` access rule. The VM's security group must allow nothing

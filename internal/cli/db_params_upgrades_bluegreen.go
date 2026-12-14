@@ -269,11 +269,21 @@ func newDBUpgradeCmd(a *app) *cobra.Command {
 func newDBBlueGreenCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "blue-green",
-		Short: "Manage Blue/Green upgrade deployments",
+		Short: "Change a database with one short interruption",
+		Long: `A blue-green deployment builds a green copy of a database with a change: another
+plan, another parameter group, or just a fresh server. The green follows every
+write until you switch over, and you can test it on its own hostname first.
+
+The switchover pauses writes briefly while the green catches up and takes
+over; the database keeps its id, hostname and password. The old server is kept
+stopped for 24 hours, then deleted. The green is billed by the hour at its
+plan's rate until it is switched in or cancelled.
+
+The engine version cannot change this way yet.`,
 	}
 	listCmd := &cobra.Command{
 		Use:   "list <database>",
-		Short: "List Blue/Green deployments",
+		Short: "List a database's blue-green deployments",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
@@ -285,11 +295,7 @@ func newDBBlueGreenCmd(a *app) *cobra.Command {
 				return err
 			}
 			var resp struct {
-				Deployments []struct {
-					ID                  string `json:"id"`
-					TargetEngineVersion string `json:"target_engine_version"`
-					Status              string `json:"status"`
-				} `json:"deployments"`
+				Deployments []blueGreenDeployment `json:"deployments"`
 			}
 			raw, err := api.Get(ctx(cmd), c, "/databases/"+id+"/blue-green", &resp)
 			if err != nil {
@@ -300,20 +306,30 @@ func newDBBlueGreenCmd(a *app) *cobra.Command {
 				return nil
 			}
 			if len(resp.Deployments) == 0 {
-				a.out.Line("No Blue/Green deployments.")
+				a.out.Line("No blue-green deployments.")
 				return nil
 			}
-			for _, d := range resp.Deployments {
-				a.out.Line("%s  target=%s  status=%s", d.ID, d.TargetEngineVersion, d.Status)
+			dash := func(v string) string {
+				if v == "" {
+					return "-"
+				}
+				return v
 			}
+			rows := make([][]string, 0, len(resp.Deployments))
+			for _, d := range resp.Deployments {
+				rows = append(rows, []string{d.ID, d.Status, dash(d.TargetPlanID), dash(d.GreenHostname), dash(d.RetainedUntil)})
+			}
+			a.out.Table([]string{"ID", "STATUS", "PLAN", "GREEN HOSTNAME", "OLD SERVER KEPT UNTIL"}, rows)
 			return nil
 		},
 	}
-	var targetVer string
+	var plan, group string
 	createCmd := &cobra.Command{
 		Use:   "create <database>",
-		Short: "Create a synchronized Green staging deployment",
-		Args:  cobra.ExactArgs(1),
+		Short: "Build a green copy with a new plan or parameter group",
+		Example: `  pantech db blue-green create orders --plan db-large
+  pantech db blue-green create orders --param-group dbpg_...`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -323,11 +339,21 @@ func newDBBlueGreenCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var out map[string]any
+			if err := a.confirm(fmt.Sprintf("Build a green copy of %s? It is billed by the hour at its plan's rate until it is switched in or cancelled.", args[0])); err != nil {
+				return err
+			}
+			body := map[string]any{}
+			if plan != "" {
+				body["target_plan"] = plan
+			}
+			if group != "" {
+				body["target_parameter_group_id"] = group
+			}
+			var out blueGreenDeployment
 			res, err := c.Do(ctx(cmd), api.Request{
 				Method: http.MethodPost,
 				Path:   "/databases/" + id + "/blue-green",
-				Body:   map[string]any{"target_engine_version": targetVer},
+				Body:   body,
 			}, &out)
 			if err != nil {
 				return err
@@ -336,17 +362,18 @@ func newDBBlueGreenCmd(a *app) *cobra.Command {
 				a.out.RawJSON(res.Body)
 				return nil
 			}
-			a.out.Success("Created Blue/Green deployment targeting version %s.", targetVer)
+			a.out.Success("Building green copy %s of %s. Switch over once it is available:", out.ID, args[0])
+			a.out.Line("  pantech db blue-green switchover %s %s", args[0], out.ID)
 			return nil
 		},
 	}
-	createCmd.Flags().StringVar(&targetVer, "target-version", "", "target engine version (required)")
-	_ = createCmd.MarkFlagRequired("target-version")
+	createCmd.Flags().StringVar(&plan, "plan", "", "the green's plan (default: the database's own)")
+	createCmd.Flags().StringVar(&group, "param-group", "", "the green's parameter group id (default: the database's own)")
 
 	var noWait bool
 	switchCmd := &cobra.Command{
 		Use:   "switchover <database> <deployment-id>",
-		Short: "Switch over a Blue/Green deployment to production",
+		Short: "Move the database onto its green",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
@@ -357,6 +384,9 @@ func newDBBlueGreenCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := a.confirm(fmt.Sprintf("Switch %s over to its green? Writes pause briefly and every connection drops once.", args[0])); err != nil {
+				return err
+			}
 			return a.runWrite(cmd, c, api.Request{
 				Method: http.MethodPost,
 				Path:   "/databases/" + id + "/blue-green/" + url.PathEscape(args[1]) + "/switchover",
@@ -364,8 +394,53 @@ func newDBBlueGreenCmd(a *app) *cobra.Command {
 		},
 	}
 	switchCmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
-	cmd.AddCommand(listCmd, createCmd, switchCmd)
+
+	cancelCmd := &cobra.Command{
+		Use:   "cancel <database> <deployment-id>",
+		Short: "Delete the green, or after a switchover the old server",
+		Long: `Before the switchover, deletes the green; the database is unchanged. After it,
+deletes the old server now instead of when its 24 hours are over: there is
+then no way back.`,
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := resolveDatabase(cmd, c, args[0])
+			if err != nil {
+				return err
+			}
+			if err := a.confirm(fmt.Sprintf("Cancel blue-green deployment %s of %s? Its green, or the old server, is deleted.", args[1], args[0])); err != nil {
+				return err
+			}
+			var out blueGreenDeployment
+			res, err := c.Do(ctx(cmd), api.Request{
+				Method: http.MethodPost,
+				Path:   "/databases/" + id + "/blue-green/" + url.PathEscape(args[1]) + "/cancel",
+			}, &out)
+			if err != nil {
+				return err
+			}
+			if a.out.JSON {
+				a.out.RawJSON(res.Body)
+				return nil
+			}
+			a.out.Success("Blue-green deployment %s is %s.", out.ID, out.Status)
+			return nil
+		},
+	}
+	cmd.AddCommand(listCmd, createCmd, switchCmd, cancelCmd)
 	return cmd
+}
+
+// blueGreenDeployment is the API's blue-green deployment, the fields shown.
+type blueGreenDeployment struct {
+	ID            string `json:"id"`
+	Status        string `json:"status"`
+	TargetPlanID  string `json:"target_plan_id"`
+	GreenHostname string `json:"green_hostname"`
+	RetainedUntil string `json:"retained_until"`
 }
 
 func newDBIAMTokenCmd(a *app) *cobra.Command {

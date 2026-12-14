@@ -11,6 +11,7 @@ release workflow refuses a tag that has no section here.
 
 - `pantech db replicas list|create`, `pantech db promote`: read replicas on another server, and making one a standalone database.
 - `pantech db create --standby` and `pantech db failover`: a standby on another server host, billed as a second database, and moving the database onto it.
+- `pantech db blue-green list|create|switchover|cancel`: build a green copy of a database with a new plan or parameter group, test it on its own hostname, and switch over with one short pause; the old server is kept 24 hours.
 
 ### Added
 

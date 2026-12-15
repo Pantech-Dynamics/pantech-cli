@@ -180,6 +180,12 @@ automatic engine updates in the weekly maintenance window
 autoscaling (`--storage-autoscale`, growing by 10 GB or 10% when less than 10%
 is free, up to `--max-storage-gb`).
 
+With backups on, `pantech db update <db> --pitr` keeps the database's
+transaction log too, and `pantech db get` shows its restore window.
+`pantech db create ... --restore-from <db> --restore-time 2026-12-15T03:46:30Z`
+then makes a new database as the source was at that second (same engine,
+version and zone; its own new password).
+
 `pantech db iam-token <db> --user app` makes a login that acts as the database
 user `app` and stops working 15 minutes later: connect over TLS with the
 printed login as the user name and the token as the password. It needs

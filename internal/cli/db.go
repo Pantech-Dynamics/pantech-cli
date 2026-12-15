@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -241,6 +242,13 @@ func dbDetail(out *output.Printer, d *api.Database) output.Detail {
 			{{"Created", output.When(d.CreatedAt)}},
 		},
 	}
+	if d.PITREnabled {
+		window := "being built: it opens once a backup has finished"
+		if d.EarliestRestorableTime != nil && d.LatestRestorableTime != nil {
+			window = *d.EarliestRestorableTime + " to " + *d.LatestRestorableTime
+		}
+		det.Sections[len(det.Sections)-1] = append(det.Sections[len(det.Sections)-1], output.Pair{"Restore window", window})
+	}
 	if len(d.SecurityGroupIDs) > 0 {
 		var applied []output.Pair
 		for _, r := range d.EffectiveAccessRules {
@@ -417,8 +425,18 @@ Find engines and versions with "pantech db engines", plans with
 			if pitr {
 				body["pitr_enabled"] = true
 			}
+			if (restoreFrom == "") != (restoreTime == "") {
+				return &usageError{errors.New("--restore-from and --restore-time go together"), cmd}
+			}
 			if restoreFrom != "" {
-				body["restore_from_database_id"] = restoreFrom
+				if _, err := time.Parse(time.RFC3339, restoreTime); err != nil {
+					return &usageError{fmt.Errorf("--restore-time %q is not an RFC 3339 time such as 2026-12-15T03:46:30Z", restoreTime), cmd}
+				}
+				id, err := resolveDatabase(cmd, c, restoreFrom)
+				if err != nil {
+					return err
+				}
+				body["restore_from_database_id"] = id
 			}
 			if restoreTime != "" {
 				body["restore_target_time"] = restoreTime
@@ -524,9 +542,9 @@ Find engines and versions with "pantech db engines", plans with
 	f.StringVar(&paramGroupID, "parameter-group", "", "parameter group id (dbpg_...) to attach")
 	f.BoolVar(&auditLogging, "audit-logging", false, "enable database engine audit logging (pgaudit on PG, server_audit on MariaDB, general query log on MySQL)")
 	f.BoolVar(&encrypted, "encrypted", false, "encrypt the data volume at rest using in-guest LUKS2 with platform key unlock")
-	f.BoolVar(&pitr, "pitr", false, "enable continuous point-in-time recovery archiving")
-	f.StringVar(&restoreFrom, "restore-from", "", "source database id for point-in-time recovery")
-	f.StringVar(&restoreTime, "restore-time", "", "RFC 3339 target timestamp for point-in-time recovery")
+	f.BoolVar(&pitr, "pitr", false, "keep the transaction log for point-in-time copies (needs --backup-retention-days of 1 or more)")
+	f.StringVar(&restoreFrom, "restore-from", "", "make a copy of this database (db_...) as it was at --restore-time")
+	f.StringVar(&restoreTime, "restore-time", "", "the second to copy --restore-from at, RFC 3339 (e.g. 2026-12-15T03:46:30Z), inside its restore window")
 	f.StringVar(&storageTier, "storage-tier", "", "storage tier: gp_ssd or provisioned_iops")
 	f.IntVar(&provisionedIOPS, "iops", 0, "provisioned IOPS when using provisioned_iops tier (500-50000)")
 	f.IntVar(&autoPauseMinutes, "auto-pause-minutes", 0, "idle minutes before automatically stopping the database (0 = disabled)")

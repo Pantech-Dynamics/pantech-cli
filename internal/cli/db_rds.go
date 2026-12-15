@@ -55,14 +55,20 @@ func newDBUpdateCmd(a *app) *cobra.Command {
 	var tags []string
 	var maintDay string
 	var maintHour, backupHour, backupRetention, maxStorage int
+	var pitr bool
 	cmd := &cobra.Command{
 		Use:   "update <database>",
-		Short: "Update a database's name, tags, backups, maintenance window or storage autoscaling",
+		Short: "Update a database's name, tags, backups, point-in-time recovery, maintenance window or storage autoscaling",
 		Long: `Update a database's settings. Only the flags you pass change.
 
 Automated backups are taken daily at --backup-hour (UTC) and kept for
 --backup-retention days; 0 turns them off. Backups up to the database's own
 storage size are free; beyond that they are billed per GB-month.
+
+With --pitr the transaction log is kept too, so "pantech db create
+--restore-from <database> --restore-time <time>" can copy the database as it
+was at any second in its restore window ("pantech db get" shows it). It needs
+backups: --backup-retention of 1 or more. The log is billed with the backups.
 
 With --auto-minor-upgrade, engine updates are applied in the weekly
 maintenance window (--maintenance-day, --maintenance-hour, UTC).
@@ -74,6 +80,7 @@ plan allows). The extra storage is billed at the storage rate.
 With --temporary-logins, "pantech db iam-token" can make 15-minute logins
 for the database.`,
 		Example: `  pantech db update app --backup-retention 7 --backup-hour 2
+  pantech db update app --backup-retention 7 --pitr
   pantech db update app --auto-minor-upgrade --maintenance-day sun --maintenance-hour 3
   pantech db update app --storage-autoscale --max-storage-gb 200`,
 		Args: cobra.ExactArgs(1),
@@ -124,6 +131,9 @@ for the database.`,
 			if fl.Changed("backup-retention") {
 				body["backup_retention_days"] = backupRetention
 			}
+			if fl.Changed("pitr") {
+				body["pitr_enabled"] = pitr
+			}
 			if fl.Changed("storage-autoscale") {
 				body["storage_autoscaling_enabled"] = autoscale
 			}
@@ -159,6 +169,7 @@ for the database.`,
 	f.StringArrayVar(&tags, "tag", nil, "key=value tag (repeatable; replaces all tags)")
 	f.IntVar(&backupRetention, "backup-retention", 0, "days to keep automated daily backups, 0-35 (0 turns them off)")
 	f.IntVar(&backupHour, "backup-hour", 0, "hour the daily backup is taken, 0-23 UTC")
+	f.BoolVar(&pitr, "pitr", false, "keep the transaction log for point-in-time copies (needs backups); --pitr=false deletes it")
 	f.BoolVar(&autoMinor, "auto-minor-upgrade", false, "apply engine updates automatically in the maintenance window")
 	f.StringVar(&maintDay, "maintenance-day", "", "day of the weekly maintenance window (sun..sat)")
 	f.IntVar(&maintHour, "maintenance-hour", 0, "hour the maintenance window starts, 0-23 UTC")

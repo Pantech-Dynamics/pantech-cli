@@ -187,9 +187,12 @@ func newDomainsTLDsCmd(a *app) *cobra.Command {
 				if o.Featured {
 					featured = "★"
 				}
-				privacy := "optional"
-				if o.PrivacyAlwaysOn {
+				privacy := "included"
+				switch {
+				case o.PrivacyAlwaysOn:
 					privacy = "always on"
+				case o.PrivacyMinor > 0:
+					privacy = money(o.PrivacyMinor, o.Currency) + "/yr"
 				}
 				rows[i] = []string{"." + o.TLD, money(o.RegisterMinor, o.Currency), money(o.RenewMinor, o.Currency), money(o.TransferMinor, o.Currency), privacy, featured}
 			}
@@ -488,7 +491,7 @@ func addOrderFlags(cmd *cobra.Command, o *orderFlags) {
 	f.IntVar(&o.years, "years", 1, "years, 1 to 10")
 	f.StringVar(&o.contactFile, "contact-file", "", "a JSON file with the registrant contact (required)")
 	f.BoolVar(&o.autoRenew, "auto-renew", true, "renew a year at a time from credit, 30 days before expiry (--auto-renew=false to turn off)")
-	f.BoolVar(&o.noPrivacy, "no-privacy", false, "publish the contact in the public registry instead of hiding it")
+	f.BoolVar(&o.noPrivacy, "no-privacy", false, "publish the contact in the public registry instead of hiding it (and leave out privacy's yearly price, where it has one)")
 	f.BoolVar(&o.acceptTerms, "accept-terms", false, "accept "+termsText+" (required)")
 	f.BoolVar(&o.wait, "wait", false, "wait until the order has succeeded or failed")
 	_ = cmd.MarkFlagRequired("contact-file")
@@ -645,6 +648,23 @@ func domainPrice(cmd *cobra.Command, c *api.Client, name string, price func(*api
 	return money(price(o), o.Currency), nil
 }
 
+// privacyPrice is what privacy adds to this order: its price per year for
+// every year, unless --no-privacy.
+func (o *orderFlags) privacyPrice(offer *api.TLDOffer) int64 {
+	if o.noPrivacy {
+		return 0
+	}
+	return offer.PrivacyPrice(o.years)
+}
+
+// privacyNote says what the price includes for privacy.
+func (o *orderFlags) privacyNote(offer *api.TLDOffer) string {
+	if o.noPrivacy || offer.PrivacyAlwaysOn || offer.PrivacyMinor == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (including WHOIS privacy at %s a year; --no-privacy leaves it out)", money(offer.PrivacyMinor, offer.Currency))
+}
+
 // privacyAlwaysOnText says why privacy cannot be turned off for a TLD.
 func privacyAlwaysOnText(tld string) string {
 	root := tld[strings.LastIndex(tld, ".")+1:]
@@ -710,7 +730,7 @@ yours of the same name.`,
 			if err := o.checkPrivacy(cmd, offer); err != nil {
 				return err
 			}
-			price := money(offer.RegisterPrice(o.years), offer.Currency)
+			price := money(offer.RegisterPrice(o.years)+o.privacyPrice(offer), offer.Currency) + o.privacyNote(offer)
 			if err := a.confirm(fmt.Sprintf("Register %s for %s for %s plus VAT? It is charged to your organization's credit now (any shortfall waits an hour for payment), and returned only if the registration fails.", name, years(o.years), price)); err != nil {
 				return err
 			}
@@ -771,7 +791,7 @@ shell history; --auth-code works too. --contact-file is as for register.`,
 			if err := o.checkPrivacy(cmd, offer); err != nil {
 				return err
 			}
-			price := money(offer.TransferPrice(o.years), offer.Currency)
+			price := money(offer.TransferPrice(o.years)+o.privacyPrice(offer), offer.Currency) + o.privacyNote(offer)
 			if err := a.confirm(fmt.Sprintf("Transfer %s to Pantech, adding %s, for %s plus VAT? It is charged to your organization's credit now (any shortfall waits an hour for payment), and returned if the transfer fails.", name, years(o.years), price)); err != nil {
 				return err
 			}
@@ -811,7 +831,13 @@ Pantech renews a year at a time 30 days before expiry.`,
 			if _, err := c.Do(ctx(cmd), api.Request{Method: http.MethodGet, Path: domainPath(id)}, &d); err != nil {
 				return domainError(err, args[0])
 			}
-			price, err := domainPrice(cmd, c, d.Name, func(t *api.TLDOffer) int64 { return t.RenewPrice(n) })
+			// While privacy is on, each renewed year renews it too.
+			price, err := domainPrice(cmd, c, d.Name, func(t *api.TLDOffer) int64 {
+				if d.Privacy {
+					return t.RenewPrice(n) + t.PrivacyPrice(n)
+				}
+				return t.RenewPrice(n)
+			})
 			if err != nil {
 				return err
 			}
@@ -845,7 +871,12 @@ func newDomainsSetCmd(a *app) *cobra.Command {
 		Short: "Turn auto-renew, the transfer lock or privacy protection on or off",
 		Long: `Change a domain's settings. Only what you pass changes. The lock and privacy
 are applied at the registrar within minutes ("pending" in pantech domains get).
-Turn the transfer lock off only to move the domain to another registrar.`,
+Turn the transfer lock off only to move the domain to another registrar.
+
+--privacy=off is free: nothing is refunded, and privacy is not charged at the
+next renewal. --privacy=on, where the TLD prices privacy (pantech domains
+tlds), buys a year of it: it asks first, showing the price (--yes to skip),
+charges your organization's credit, and turns privacy on once that is paid.`,
 		Example: `  pantech domains set example.com --auto-renew=off
   pantech domains set example.com --lock=off`,
 		Args: cobra.ExactArgs(1),
@@ -871,6 +902,18 @@ Turn the transfer lock off only to move the domain to another registrar.`,
 			id, err := domainID(cmd, c, args[0])
 			if err != nil {
 				return err
+			}
+			if v, ok := body["privacy"]; ok && v == true {
+				// Turning privacy on can be a purchase: its own endpoint, after
+				// the rest of the change.
+				delete(body, "privacy")
+				if len(body) > 0 {
+					var d api.Domain
+					if _, err := c.Do(ctx(cmd), api.Request{Method: http.MethodPatch, Path: domainPath(id), Body: body}, &d); err != nil {
+						return domainError(api.AsFlags(err, domainFlags), args[0])
+					}
+				}
+				return a.enablePrivacy(cmd, c, id, args[0])
 			}
 			if v, ok := body["privacy"]; ok && v == false {
 				// Refuse before asking the registrar for what its registry never allows.
@@ -902,6 +945,52 @@ Turn the transfer lock off only to move the domain to another registrar.`,
 	f.StringVar(&lock, "lock", "", "the transfer lock: on or off")
 	f.StringVar(&privacy, "privacy", "", "privacy protection: on or off")
 	return cmd
+}
+
+// enablePrivacy turns privacy on for a domain. Where the TLD prices it, it
+// asks first with the price, then the platform places an order for a year
+// of it, charged from credit before privacy is turned on.
+func (a *app) enablePrivacy(cmd *cobra.Command, c *api.Client, id, ref string) error {
+	var cur api.Domain
+	if _, err := c.Do(ctx(cmd), api.Request{Method: http.MethodGet, Path: domainPath(id)}, &cur); err != nil {
+		return domainError(err, ref)
+	}
+	if offer, err := domainOffer(cmd, c, cur.Name); err == nil && !cur.Privacy && offer.PrivacyPrice(1) > 0 {
+		price := money(offer.PrivacyPrice(1), offer.Currency)
+		if err := a.confirm(fmt.Sprintf("Turn WHOIS privacy on for %s for %s plus VAT a year? One year is charged to your organization's credit now (any shortfall waits an hour for payment); it then renews with the domain until you turn it off.", cur.Name, price)); err != nil {
+			return err
+		}
+	}
+	var out api.DomainPrivacyChange
+	res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodPost, Path: domainPath(id) + "/privacy"}, &out)
+	if err != nil {
+		return domainError(api.AsFlags(err, domainFlags), ref)
+	}
+	if a.out.JSON {
+		a.out.RawJSON(res.Body)
+		return nil
+	}
+	if out.Order == nil {
+		if !a.out.Quiet {
+			a.out.Success("Privacy is on for %s.", out.Domain.Name)
+		}
+		a.printDomain(&out.Domain, nil)
+		return nil
+	}
+	o := settleOrder(cmd, c, out.Order)
+	if o.Status == "failed" {
+		return &api.DomainOrderFailed{Order: o}
+	}
+	if a.out.Quiet {
+		a.out.Line("%s", output.Clean(o.ID))
+	} else {
+		a.out.Success("Ordered: a year of WHOIS privacy for %s, %s plus VAT (order %s). Privacy turns on once it is paid.", o.DomainName, money(o.AmountMinor, o.Currency), o.ID)
+	}
+	a.showPayment(o)
+	if !a.out.Quiet {
+		a.out.Next("Follow it", "pantech domains orders "+out.Domain.ID)
+	}
+	return nil
 }
 
 func newDomainsNameServersCmd(a *app) *cobra.Command {

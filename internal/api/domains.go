@@ -20,9 +20,21 @@ type TLDOffer struct {
 	RegisterMinor int64  `json:"register_minor"`
 	RenewMinor    int64  `json:"renew_minor"`
 	TransferMinor int64  `json:"transfer_minor"`
-	Featured      bool   `json:"featured"`
+	// PrivacyMinor is privacy (ID protection) per year, added to an order
+	// placed with it; 0 when it adds nothing (free, always on, or included).
+	PrivacyMinor int64 `json:"privacy_minor"`
+	Featured     bool  `json:"featured"`
 	// PrivacyAlwaysOn: the registry (.ng) always hides the contact.
 	PrivacyAlwaysOn bool `json:"privacy_always_on"`
+}
+
+// PrivacyPrice is what privacy adds to an order for years: 0 where it is
+// always on, free or included.
+func (o *TLDOffer) PrivacyPrice(years int) int64 {
+	if o.PrivacyAlwaysOn {
+		return 0
+	}
+	return o.PrivacyMinor * int64(years)
 }
 
 // RegisterPrice is what registering for years costs: the first year at the
@@ -82,20 +94,24 @@ type Domain struct {
 	Version         int      `json:"version"`
 }
 
-// DomainOrder is one paid action on a domain: register, renew or transfer.
+// DomainOrder is one paid action on a domain: register, renew, transfer, or
+// privacy (privacy turned on for a held domain, one year).
 // Status goes pending, paid, submitted, then succeeded or failed; a failed
 // order returns its amount to credit (Refunded).
 type DomainOrder struct {
-	ID          string  `json:"id"`
-	DomainID    string  `json:"domain_id"`
-	DomainName  string  `json:"domain_name"`
-	Kind        string  `json:"kind"`
-	Years       int     `json:"years"`
-	AmountMinor int64   `json:"amount_minor"`
-	Currency    string  `json:"currency"`
-	Status      string  `json:"status"`
-	FailureCode *string `json:"failure_code"`
-	Refunded    bool    `json:"refunded"`
+	ID          string `json:"id"`
+	DomainID    string `json:"domain_id"`
+	DomainName  string `json:"domain_name"`
+	Kind        string `json:"kind"`
+	Years       int    `json:"years"`
+	AmountMinor int64  `json:"amount_minor"`
+	Currency    string `json:"currency"`
+	// Privacy: the order buys privacy; PrivacyMinor is its part of the amount.
+	Privacy      bool    `json:"privacy"`
+	PrivacyMinor int64   `json:"privacy_minor"`
+	Status       string  `json:"status"`
+	FailureCode  *string `json:"failure_code"`
+	Refunded     bool    `json:"refunded"`
 	// While the order is awaiting_payment (credit falls short), it waits
 	// until PaymentExpiresAt: a US-dollar order charges the saved card the
 	// difference, and PaymentURL is set only when the bank asks the customer
@@ -112,6 +128,14 @@ func (o *DomainOrder) Done() bool { return o.Status == "succeeded" || o.Status =
 type DomainOrderAccepted struct {
 	Domain Domain      `json:"domain"`
 	Order  DomainOrder `json:"order"`
+}
+
+// DomainPrivacyChange is the answer of POST /domains/{id}/privacy: the
+// domain, and the privacy order paying for a year of privacy, or nil where
+// privacy was turned on at no charge.
+type DomainPrivacyChange struct {
+	Domain Domain       `json:"domain"`
+	Order  *DomainOrder `json:"order"`
 }
 
 // DomainAuthCode is the answer of GET /domains/{id}/auth-code: the code and

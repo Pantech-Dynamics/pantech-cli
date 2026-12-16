@@ -13,7 +13,8 @@ release workflow refuses a tag that has no section here.
 - `pantech db create` accepts `--encrypted` (the data disk is encrypted at rest, where `pantech db engines --json` shows `encryption_available`), `--pitr`, `--restore-from` / `--restore-time`, `--audit-logging` and `--auto-pause-minutes`.
 - `pantech db create` sets up the new server with `--port`, `--charset`, `--collation`, `--timezone` and `--initial-db`, and takes `--iops` where `pantech db engines --json` lists `provisioned_iops` amounts. `pantech db update` changes `--audit-logging` and `--auto-pause-minutes`, and `pantech db logs --type audit` reads the audit log.
 - Point-in-time recovery: `pantech db update --pitr` keeps a database's transaction log (with backups on), `pantech db get` shows its restore window, and `pantech db create --restore-from <database> --restore-time <RFC 3339>` makes a copy as it was at that second. A bad or missing `--restore-time` is refused before anything is ordered.
-- `pantech db replicas list|create`, `pantech db promote`: read replicas on another server, and making one a standalone database.
+- `pantech db replicas list|create`, `pantech db promote`: read replicas on another server, and making one a standalone database. `--delay-seconds` keeps a replica up to 24 hours behind on purpose, so a mistake on the primary can be left out by promoting it in time.
+- `pantech db create --pooling` (with `--pool-mode` and `--pool-size`) creates the database with connection pooling on.
 - `pantech db create --standby` and `pantech db failover`: a standby on another server host, billed as a second database, and moving the database onto it.
 - `pantech db blue-green list|create|switchover|cancel`: build a green copy of a database with a newer engine version (`--engine-version`), a new plan or a parameter group, test it on its own hostname, and switch over with one short pause; the old server is kept 24 hours.
 

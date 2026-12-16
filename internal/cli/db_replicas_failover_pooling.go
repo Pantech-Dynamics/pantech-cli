@@ -79,7 +79,7 @@ deleted.`,
 			if planSlug != "" {
 				body["plan_slug"] = planSlug
 			}
-			if delaySeconds > 0 {
+			if delaySeconds != 0 {
 				body["replication_delay_seconds"] = delaySeconds
 			}
 			if err := a.confirm(fmt.Sprintf("Create read replica %s of %s? It is billed like any database of its plan.", name, args[0])); err != nil {
@@ -94,8 +94,7 @@ deleted.`,
 	}
 	createCmd.Flags().StringVar(&name, "name", "", "replica name (required)")
 	createCmd.Flags().StringVar(&planSlug, "plan", "", "optional compute plan slug")
-	createCmd.Flags().IntVar(&delaySeconds, "delay-seconds", 0, "replication apply delay in seconds (not available yet)")
-	_ = createCmd.Flags().MarkHidden("delay-seconds")
+	createCmd.Flags().IntVar(&delaySeconds, "delay-seconds", 0, "keep the replica this many seconds behind its primary, up to 86400 (24 hours)")
 	createCmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
 	_ = createCmd.MarkFlagRequired("name")
 

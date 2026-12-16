@@ -85,9 +85,10 @@ With --audit-logging the server keeps an audit log, read with "pantech db logs
 takes effect at the next reboot; on MySQL every statement is recorded, which
 slows a busy database.
 
-With --auto-pause-minutes the database is stopped after that many minutes with
-no connections, 15 to 10080; 0 turns it off. It does not start by itself:
-"pantech db start" does. Not for a read replica or a database with a standby.`,
+With --auto-pause-minutes the database is paused after that many minutes with
+no connections, 15 to 10080; 0 turns it off. It is billed for storage only and
+starts again by itself when someone connects, which takes a few seconds; "pantech
+db start" starts it at once. Not for a read replica or a database with a standby.`,
 		Example: `  pantech db update app --backup-retention 7 --backup-hour 2
   pantech db update app --backup-retention 7 --pitr
   pantech db update app --auto-minor-upgrade --maintenance-day sun --maintenance-hour 3
@@ -192,7 +193,7 @@ no connections, 15 to 10080; 0 turns it off. It does not start by itself:
 	f.BoolVar(&autoscale, "storage-autoscale", false, "grow storage automatically when nearly full")
 	f.IntVar(&maxStorage, "max-storage-gb", 0, "most storage autoscaling grows to, in GB")
 	f.BoolVar(&auditLogging, "audit-logging", false, "keep an audit log on the server (pantech db logs --type audit)")
-	f.IntVar(&autoPause, "auto-pause-minutes", 0, "stop the database after this many minutes with no connections, 15-10080; 0 turns it off")
+	f.IntVar(&autoPause, "auto-pause-minutes", 0, "pause the database after this many minutes with no connections, 15-10080; 0 turns it off")
 	f.BoolVar(&tempLogins, "temporary-logins", false, "allow 15-minute logins from \"pantech db iam-token\"")
 	return cmd
 }

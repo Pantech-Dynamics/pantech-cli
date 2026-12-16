@@ -301,7 +301,11 @@ func dbServerSettings(d *api.Database) []output.Pair {
 		out = append(out, output.Pair{"Audit log", v})
 	}
 	if d.AutoPauseMinutes > 0 {
-		out = append(out, output.Pair{"Auto-pause", fmt.Sprintf("after %d minutes with no connections", d.AutoPauseMinutes)})
+		v := fmt.Sprintf("after %d minutes with no connections", d.AutoPauseMinutes)
+		if d.PausedAt != nil && *d.PausedAt != "" {
+			v += " (paused now; it starts when someone connects)"
+		}
+		out = append(out, output.Pair{"Auto-pause", v})
 	}
 	return out
 }
@@ -581,12 +585,9 @@ Find engines and versions with "pantech db engines", plans with
 	f.StringVar(&charset, "charset", "", "character set of new databases, MySQL and MariaDB only (default: utf8mb4)")
 	f.StringVar(&collation, "collation", "", "how text is sorted, e.g. utf8mb4_unicode_ci, or en-US on PostgreSQL (default: the engine's own)")
 	f.IntVar(&backupRetention, "backup-retention-days", 0, "days to keep automated daily backups, 0-35 (0, the default, is off)")
-	f.BoolVar(&poolingEnabled, "pooling", false, "turn on connection pooling")
-	f.StringVar(&poolMode, "pool-mode", "", "connection pooling mode")
-	f.IntVar(&poolSize, "pool-size", 0, "connection pool size")
-	for _, name := range []string{"pooling", "pool-mode", "pool-size"} {
-		_ = f.MarkDeprecated(name, "turn pooling on once the database runs, with pantech db pooling on")
-	}
+	f.BoolVar(&poolingEnabled, "pooling", false, "run a connection pooler on the server, billed while it runs (the database's vCPUs, at least 2, at USD 0.0165 per vCPU-hour)")
+	f.StringVar(&poolMode, "pool-mode", "", "with --pooling: transaction (the default) or session")
+	f.IntVar(&poolSize, "pool-size", 0, "with --pooling: server connections per database and login, 1-500 (default: 25)")
 	f.BoolVar(&storageAutoscale, "storage-autoscale", false, "automatically grow data volume as disk fills")
 	f.IntVar(&maxStorageGB, "max-storage-gb", 0, "maximum storage cap in GB for autoscaling")
 	f.StringVar(&paramGroupID, "parameter-group", "", "parameter group id (dbpg_...) to attach")
@@ -597,7 +598,7 @@ Find engines and versions with "pantech db engines", plans with
 	f.StringVar(&restoreTime, "restore-time", "", "the second to copy --restore-from at, RFC 3339 (e.g. 2026-12-15T03:46:30Z), inside its restore window")
 	f.StringVar(&storageTier, "storage-tier", "", "storage tier: gp_ssd or provisioned_iops")
 	f.IntVar(&provisionedIOPS, "iops", 0, "provisioned IOPS for the data disk, one of the amounts in pantech db engines --json; those above 3000 are billed by the hour, also while stopped")
-	f.IntVar(&autoPauseMinutes, "auto-pause-minutes", 0, "stop the database after this many minutes with no connections, 15-10080 (default: never); it does not start by itself")
+	f.IntVar(&autoPauseMinutes, "auto-pause-minutes", 0, "pause the database after this many minutes with no connections, 15-10080 (default: never); it starts again when someone connects")
 	f.BoolVar(&standby, "standby", false, "keep a standby on another server host to fail over to (pantech db failover); billed as a second database, not in VPC zones")
 	f.StringVar(&zone, "zone", "", "zone, e.g. af-abj-1 (standard) or af-abj-2 (VPC), from pantech regions (required)")
 	f.StringVar(&subnet, "subnet", "", "VPC subnet, by id or name: required in a VPC zone, not allowed otherwise")

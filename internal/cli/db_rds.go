@@ -81,7 +81,7 @@ With --temporary-logins, "pantech db iam-token" can make 15-minute logins
 for the database.
 
 With --audit-logging the server keeps an audit log, read with "pantech db logs
---type audit". It uses up to about 1 GB of the storage. On PostgreSQL a change
+--type audit". The last 1 GB or so is kept. On PostgreSQL a change
 takes effect at the next reboot; on MySQL every statement is recorded, which
 slows a busy database.
 

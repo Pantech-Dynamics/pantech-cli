@@ -7,10 +7,15 @@ Every pull request that changes what the CLI does adds a line under
 **Unreleased**. Releasing turns that heading into the version and its date; the
 release workflow refuses a tag that has no section here.
 
-## Unreleased
+## v0.19.0 — 2026-12-16
 
 ### Added
 
+- Domain privacy priced on its own: `pantech domains tlds` shows privacy's price a year (or "included" / "always
+  on"); `register` and `transfer` ask with privacy's price included for every year (`--no-privacy` leaves it out);
+  `renew` includes it while privacy is on. `pantech domains set --privacy=on` buys a year of privacy where it is
+  priced: it asks first with the price, then places the order, paid from credit before privacy is turned on.
+  `--privacy=off` stays free.
 - Dynamic IP kill switch and schedule pause: `pantech vm dynamic-ip set` accepts
   `--fallback static|block` (fail-closed kill switch, requires Pantech agent
   0.5.3+) and `--pause` / `--resume` to hold the current dynamic IP without

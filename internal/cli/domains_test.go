@@ -512,3 +512,44 @@ func TestDomainsOrdersSayWhatToDoWhileAwaitingPayment(t *testing.T) {
 		t.Fatalf("stderr %q", r.stderr)
 	}
 }
+
+const tldsWithPrivacy = `{"data":[{"tld":"com","currency":"NGN","register_minor":1499900,"renew_minor":2400000,"transfer_minor":2400000,"privacy_minor":900000,"featured":true}]}`
+
+func TestDomainsRegisterPricesPrivacy(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("GET /domains/tlds", 200, tldsWithPrivacy)
+	r := run(t, srv, "", "domains", "register", "example.com", "--contact-file", contactFile(t), "--accept-terms")
+	// 14,999 + 9,000 for privacy, asked before anything is ordered.
+	if r.err == nil || !strings.Contains(r.err.Error(), "23,999.00") || !strings.Contains(r.err.Error(), "privacy") {
+		t.Fatalf("err = %v", r.err)
+	}
+	r = run(t, srv, "", "domains", "register", "example.com", "--no-privacy", "--contact-file", contactFile(t), "--accept-terms")
+	if r.err == nil || !strings.Contains(r.err.Error(), "14,999.00") {
+		t.Fatalf("without privacy: err = %v", r.err)
+	}
+	if len(f.sent("POST", "/domains")) != 0 {
+		t.Fatal("ordered without asking")
+	}
+}
+
+func TestDomainsSetPrivacyOnBuysAYear(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	off := strings.Replace(domainActive, `"privacy":true`, `"privacy":false`, 1)
+	f.on("GET /domains/dom_1", 200, off)
+	f.on("GET /domains/tlds", 200, tldsWithPrivacy)
+	privacyOrder := `{"id":"dor_2","domain_id":"dom_1","domain_name":"example.com","kind":"privacy","years":1,"amount_minor":900000,"currency":"NGN","privacy":true,"privacy_minor":900000,"status":"paid","failure_code":null,"refunded":false,"created_at":"2026-12-16T10:04:41Z","completed_at":null}`
+	f.on("POST /domains/dom_1/privacy", 202, `{"domain":`+off+`,"order":`+privacyOrder+`}`)
+	r := run(t, srv, "", "domains", "set", "dom_1", "--privacy=on")
+	if r.err == nil || !strings.Contains(r.err.Error(), "9,000.00") {
+		t.Fatalf("asked without the price: %v", r.err)
+	}
+	if len(f.sent("POST", "/domains/dom_1/privacy")) != 0 || len(f.sent("PATCH", "/domains/dom_1")) != 0 {
+		t.Fatal("privacy bought without asking")
+	}
+	if r := run(t, srv, "", "domains", "set", "dom_1", "--privacy=on", "--yes"); r.err != nil {
+		t.Fatal(r.err)
+	}
+	if len(f.sent("POST", "/domains/dom_1/privacy")) != 1 || len(f.sent("PATCH", "/domains/dom_1")) != 0 {
+		t.Fatal("privacy on did not go through its own endpoint")
+	}
+}

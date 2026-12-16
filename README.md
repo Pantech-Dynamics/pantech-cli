@@ -540,6 +540,11 @@ to owners and admins. `--accept-terms` accepts the
 [Domain Registration Agreement](https://pantechdynamics.com/legal/domain-registration).
 Privacy protection, auto-renew and the transfer lock are on by default
 (`--no-privacy`, `--auto-renew=false`; `domains set --lock=off` before moving away).
+Where a TLD prices privacy (`domains tlds` shows its price a year), it is added for
+every year of a registration, transfer or renewal while it is on, and the price
+`register` asks with includes it; `--no-privacy` leaves it out. `domains set
+--privacy=off` is free; `--privacy=on` buys a year of it, paid from credit before
+privacy is turned on.
 The .ng registry hides every registrant's contact details, so privacy is always
 on for .ng domains (`domains tlds` shows "always on") and `--no-privacy` or
 `--privacy=off` is refused; .ng contacts need `state` and `postal_code`, and a

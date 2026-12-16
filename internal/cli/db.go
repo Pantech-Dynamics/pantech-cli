@@ -33,8 +33,8 @@ func newDBCmd(a *app) *cobra.Command {
 		Aliases: []string{"database", "databases"},
 		Short:   "Create and manage PostgreSQL, MySQL and MariaDB databases",
 		Long: `Create and manage single-node PostgreSQL, MySQL and MariaDB databases. A
-database is never on a public address: it is reached from the CIDRs in its
-access rules. It is paid for upfront and billed like a VM of the same plan.`,
+database is reached from the CIDRs in its access rules, privately unless you
+turn on public access. It is paid for upfront and billed like a VM of the same plan.`,
 	}
 	cmd.AddCommand(
 		newDBEnginesCmd(a),
@@ -58,6 +58,8 @@ access rules. It is paid for upfront and billed like a VM of the same plan.`,
 		newDBPromoteCmd(a),
 		newDBFailoverCmd(a),
 		newDBBlueGreenCmd(a),
+		newDBKeysCmd(a),
+		newDBPrivateEndpointsCmd(a),
 		newDBExportCmd(a),
 		newDBExportsCmd(a),
 		newDBParamGroupsCmd(a),
@@ -359,6 +361,7 @@ func newDBCreateCmd(a *app) *cobra.Command {
 	var publicAccess bool
 	var storageGB, backupRetention, poolSize, maxStorageGB, provisionedIOPS, autoPauseMinutes, customPort int
 	var noAccessRules, passwordStdin, noWait bool
+	var encryptionKeyRef string
 	var poolingEnabled, storageAutoscale, auditLogging, standby, encrypted, pitr bool
 	cmd := &cobra.Command{
 		Use:   "create",
@@ -464,6 +467,13 @@ Find engines and versions with "pantech db engines", plans with
 			}
 			if encrypted {
 				body["encrypted"] = true
+			}
+			if encryptionKeyRef != "" {
+				id, err := resolveEncryptionKey(cmd, c, encryptionKeyRef)
+				if err != nil {
+					return err
+				}
+				body["kms_key_id"] = id
 			}
 			if pitr {
 				body["pitr_enabled"] = true
@@ -604,6 +614,7 @@ Find engines and versions with "pantech db engines", plans with
 	f.StringVar(&paramGroupID, "parameter-group", "", "parameter group id (dbpg_...) to attach")
 	f.BoolVar(&auditLogging, "audit-logging", false, "keep an audit log on the server, read with pantech db logs --type audit (every statement on MySQL, which slows a busy database)")
 	f.BoolVar(&encrypted, "encrypted", false, "encrypt the data disk at rest, and so its snapshots and backups; it cannot be changed later")
+	f.StringVar(&encryptionKeyRef, "encryption-key", "", "your own encryption key, name or id (see: pantech db keys list); needs --encrypted")
 	f.BoolVar(&pitr, "pitr", false, "keep the transaction log for point-in-time copies (needs --backup-retention-days of 1 or more)")
 	f.StringVar(&restoreFrom, "restore-from", "", "make a copy of this database (db_...) as it was at --restore-time")
 	f.StringVar(&restoreTime, "restore-time", "", "the second to copy --restore-from at, RFC 3339 (e.g. 2026-12-15T03:46:30Z), inside its restore window")

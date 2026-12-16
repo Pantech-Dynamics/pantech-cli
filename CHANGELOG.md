@@ -7,7 +7,7 @@ Every pull request that changes what the CLI does adds a line under
 **Unreleased**. Releasing turns that heading into the version and its date; the
 release workflow refuses a tag that has no section here.
 
-## v0.19.0 — 2026-12-16
+## Unreleased
 
 - `pantech db alerts list` shows whether each rule is firing and what the last check read. Alert rules are now checked every 5 minutes, and email the organization's owners and admins when one fires and when it recovers.
 - `pantech db create` accepts `--encrypted` (the data disk is encrypted at rest, where `pantech db engines --json` shows `encryption_available`), `--pitr`, `--restore-from` / `--restore-time`, `--audit-logging` and `--auto-pause-minutes`.
@@ -17,15 +17,9 @@ release workflow refuses a tag that has no section here.
 - `pantech db update --public-access` and `pantech db create --public-access`: reach a database in a VPC from the internet at its own public hostname, from the addresses in its access rules. The public address is billed while it is held.
 - `pantech db create --pooling` (with `--pool-mode` and `--pool-size`) creates the database with connection pooling on.
 - `pantech db create --standby` and `pantech db failover`: a standby on another server host, billed as a second database, and moving the database onto it.
+- `pantech db keys list|create|enable|disable|delete`: your own encryption keys for databases, used with `pantech db create --encrypted --encryption-key <key>`. While a key is disabled no database that uses it can start; one that is running keeps running.
+- `pantech db private-endpoints list|create|delete`: reach a database from another of your VPCs at a private address. Billed by the hour as a server of the smallest plan.
 - `pantech db blue-green list|create|switchover|cancel`: build a green copy of a database with a newer engine version (`--engine-version`), a new plan or a parameter group, test it on its own hostname, and switch over with one short pause; the old server is kept 24 hours.
-
-### Added
-
-- Domain privacy priced on its own: `pantech domains tlds` shows privacy's price a year (or "included" / "always
-  on"); `register` and `transfer` ask with privacy's price included for every year (`--no-privacy` leaves it out);
-  `renew` includes it while privacy is on. `pantech domains set --privacy=on` buys a year of privacy where it is
-  priced: it asks first with the price, then places the order, paid from credit before privacy is turned on.
-  `--privacy=off` stays free.
 - `pantech db iam-token <db> --user <name>` makes a 15-minute login that acts
   as one of the database's users; `pantech db update --temporary-logins`
   turns them on.
@@ -60,6 +54,18 @@ release workflow refuses a tag that has no section here.
   dropped connection and checking its SHA-256. `pantech db exports <db>` lists
   exports; `--download <id>` downloads one. `--bucket`, `--prefix` and
   `--format` are gone: the export is a download link, SQL only.
+- `pantech db get` connection strings now target `dbname=defaultdb` with
+  verified TLS flags against the managed database host URL.
+
+## v0.19.0 — 2026-12-16
+
+### Added
+
+- Domain privacy priced on its own: `pantech domains tlds` shows privacy's price a year (or "included" / "always
+  on"); `register` and `transfer` ask with privacy's price included for every year (`--no-privacy` leaves it out);
+  `renew` includes it while privacy is on. `pantech domains set --privacy=on` buys a year of privacy where it is
+  priced: it asks first with the price, then places the order, paid from credit before privacy is turned on.
+  `--privacy=off` stays free.
 - Dynamic IP kill switch and schedule pause: `pantech vm dynamic-ip set` accepts
   `--fallback static|block` (fail-closed kill switch, requires Pantech agent
   0.5.3+) and `--pause` / `--resume` to hold the current dynamic IP without
@@ -69,8 +75,6 @@ release workflow refuses a tag that has no section here.
 
 ### Changed
 
-- `pantech db get` connection strings now target `dbname=defaultdb` with
-  verified TLS flags against the managed database host URL.
 - `pantech vm private-network detach` now hints to turn off dynamic IP first
   (`pantech vm dynamic-ip off <vm>`) when the API refuses with
   `INSTANCE_HAS_DYNAMIC_IP`.

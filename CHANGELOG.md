@@ -9,6 +9,7 @@ release workflow refuses a tag that has no section here.
 
 ## v0.19.0 — 2026-12-16
 
+- `pantech db alerts list` shows whether each rule is firing and what the last check read. Alert rules are now checked every 5 minutes, and email the organization's owners and admins when one fires and when it recovers.
 - `pantech db create` accepts `--encrypted` (the data disk is encrypted at rest, where `pantech db engines --json` shows `encryption_available`), `--pitr`, `--restore-from` / `--restore-time`, `--storage-tier`, `--iops`, `--audit-logging`, and `--auto-pause-minutes`.
 - Point-in-time recovery: `pantech db update --pitr` keeps a database's transaction log (with backups on), `pantech db get` shows its restore window, and `pantech db create --restore-from <database> --restore-time <RFC 3339>` makes a copy as it was at that second. A bad or missing `--restore-time` is refused before anything is ordered.
 - `pantech db replicas list|create`, `pantech db promote`: read replicas on another server, and making one a standalone database.

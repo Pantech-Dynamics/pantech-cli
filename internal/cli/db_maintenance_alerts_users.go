@@ -151,6 +151,8 @@ func newDBAlertsCmd(a *app) *cobra.Command {
 					Metric    string `json:"metric"`
 					Threshold int    `json:"threshold"`
 					Enabled   bool   `json:"enabled"`
+					Firing    bool   `json:"firing"`
+					Value     *int   `json:"last_value"`
 				} `json:"rules"`
 			}
 			raw, err := api.Get(ctx(cmd), c, "/databases/"+id+"/alerts", &resp)
@@ -166,7 +168,16 @@ func newDBAlertsCmd(a *app) *cobra.Command {
 				return nil
 			}
 			for _, r := range resp.Rules {
-				a.out.Line("%s  %-20s  >=%d%%  enabled=%v", r.ID, r.Metric, r.Threshold, r.Enabled)
+				state := "off"
+				switch {
+				case r.Enabled && r.Value == nil:
+					state = "not checked yet"
+				case r.Enabled && r.Firing:
+					state = fmt.Sprintf("FIRING at %d%%", *r.Value)
+				case r.Enabled:
+					state = fmt.Sprintf("ok at %d%%", *r.Value)
+				}
+				a.out.Line("%s  %-20s  >=%d%%  %s", r.ID, r.Metric, r.Threshold, state)
 			}
 			return nil
 		},
@@ -177,6 +188,7 @@ func newDBAlertsCmd(a *app) *cobra.Command {
 	setCmd := &cobra.Command{
 		Use:   "set <database>",
 		Short: "Create or update an alert rule",
+		Long:  "Sets the database's alert rule for one metric. Rules are checked every 5 minutes while the database runs; after two checks in a row at or over the threshold the organization's owners and admins are emailed, and again when it recovers.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()

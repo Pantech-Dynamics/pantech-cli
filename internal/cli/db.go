@@ -541,7 +541,7 @@ Find engines and versions with "pantech db engines", plans with
 	f.IntVar(&maxStorageGB, "max-storage-gb", 0, "maximum storage cap in GB for autoscaling")
 	f.StringVar(&paramGroupID, "parameter-group", "", "parameter group id (dbpg_...) to attach")
 	f.BoolVar(&auditLogging, "audit-logging", false, "enable database engine audit logging (pgaudit on PG, server_audit on MariaDB, general query log on MySQL)")
-	f.BoolVar(&encrypted, "encrypted", false, "encrypt the data volume at rest using in-guest LUKS2 with platform key unlock")
+	f.BoolVar(&encrypted, "encrypted", false, "encrypt the data disk at rest, and so its snapshots and backups; it cannot be changed later")
 	f.BoolVar(&pitr, "pitr", false, "keep the transaction log for point-in-time copies (needs --backup-retention-days of 1 or more)")
 	f.StringVar(&restoreFrom, "restore-from", "", "make a copy of this database (db_...) as it was at --restore-time")
 	f.StringVar(&restoreTime, "restore-time", "", "the second to copy --restore-from at, RFC 3339 (e.g. 2026-12-15T03:46:30Z), inside its restore window")

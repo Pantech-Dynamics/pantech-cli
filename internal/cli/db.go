@@ -249,6 +249,9 @@ func dbDetail(out *output.Printer, d *api.Database) output.Detail {
 		}
 		det.Sections[len(det.Sections)-1] = append(det.Sections[len(det.Sections)-1], output.Pair{"Restore window", window})
 	}
+	if settings := dbServerSettings(d); len(settings) > 0 {
+		det.Sections = append(det.Sections, settings)
+	}
 	if len(d.SecurityGroupIDs) > 0 {
 		var applied []output.Pair
 		for _, r := range d.EffectiveAccessRules {
@@ -273,6 +276,34 @@ func dbDetail(out *output.Printer, d *api.Database) output.Detail {
 		det.Next = [][2]string{{"Connect", connectCommand(d)}}
 	}
 	return det
+}
+
+// dbServerSettings are the settings that are not the engine's own defaults.
+func dbServerSettings(d *api.Database) []output.Pair {
+	var out []output.Pair
+	add := func(label string, v *string) {
+		if v != nil && *v != "" {
+			out = append(out, output.Pair{label, *v})
+		}
+	}
+	add("First database", d.InitialDatabaseName)
+	add("Character set", d.Charset)
+	add("Collation", d.Collation)
+	add("Time zone", d.Timezone)
+	if d.ProvisionedIOPS != nil && *d.ProvisionedIOPS > 0 {
+		out = append(out, output.Pair{"IOPS", fmt.Sprint(*d.ProvisionedIOPS)})
+	}
+	if d.AuditLoggingEnabled {
+		v := "on"
+		if d.PendingReboot {
+			v += " (a change is waiting for a reboot)"
+		}
+		out = append(out, output.Pair{"Audit log", v})
+	}
+	if d.AutoPauseMinutes > 0 {
+		out = append(out, output.Pair{"Auto-pause", fmt.Sprintf("after %d minutes with no connections", d.AutoPauseMinutes)})
+	}
+	return out
 }
 
 // dbPooler is the connection pooler's endpoint while it runs, "starting"
@@ -311,10 +342,10 @@ func connectCommand(d *api.Database) string {
 
 func newDBCreateCmd(a *app) *cobra.Command {
 	var name, engine, version, plan, zone, subnet, adminUsername, fromSnapshot string
-	var initialDB, timezone string
+	var initialDB, timezone, charset, collation string
 	var poolMode, paramGroupID, restoreFrom, restoreTime, storageTier string
 	var accessRules []string
-	var storageGB, backupRetention, poolSize, maxStorageGB, provisionedIOPS, autoPauseMinutes int
+	var storageGB, backupRetention, poolSize, maxStorageGB, provisionedIOPS, autoPauseMinutes, customPort int
 	var noAccessRules, passwordStdin, noWait bool
 	var poolingEnabled, storageAutoscale, auditLogging, standby, encrypted, pitr bool
 	cmd := &cobra.Command{
@@ -441,11 +472,27 @@ Find engines and versions with "pantech db engines", plans with
 			if restoreTime != "" {
 				body["restore_target_time"] = restoreTime
 			}
+			// --iops alone says which tier is meant.
+			if storageTier == "" && provisionedIOPS > 0 {
+				storageTier = "provisioned_iops"
+			}
+			if storageTier == "provisioned_iops" && provisionedIOPS <= 0 {
+				return &usageError{errors.New("--storage-tier provisioned_iops needs --iops (pantech db engines --json lists the amounts)"), cmd}
+			}
 			if storageTier != "" {
 				body["storage_tier"] = storageTier
 			}
 			if provisionedIOPS > 0 {
 				body["provisioned_iops"] = provisionedIOPS
+			}
+			if customPort > 0 {
+				body["custom_port"] = customPort
+			}
+			if charset != "" {
+				body["charset"] = charset
+			}
+			if collation != "" {
+				body["collation"] = collation
 			}
 			if autoPauseMinutes > 0 {
 				body["auto_pause_minutes"] = autoPauseMinutes
@@ -528,8 +575,11 @@ Find engines and versions with "pantech db engines", plans with
 	f.StringVar(&version, "version", "", "a version from pantech db engines, e.g. 18 (required)")
 	f.StringVar(&plan, "plan", "", "plan slug, from pantech plans: vCPU, memory and storage (required)")
 	f.StringVar(&fromSnapshot, "from-snapshot", "", "restore data disk from a database snapshot id (snap_...)")
-	f.StringVar(&initialDB, "initial-db", "", "initial logical database name (default: defaultdb)")
-	f.StringVar(&timezone, "timezone", "", "default session timezone (default: UTC)")
+	f.StringVar(&initialDB, "initial-db", "", "a database to create on the new server (PostgreSQL always has defaultdb too)")
+	f.StringVar(&timezone, "timezone", "", "time zone sessions start in, e.g. Africa/Lagos (default: UTC)")
+	f.IntVar(&customPort, "port", 0, "port the engine listens on, 1024-65535 (default: the engine's own, 5432 or 3306)")
+	f.StringVar(&charset, "charset", "", "character set of new databases, MySQL and MariaDB only (default: utf8mb4)")
+	f.StringVar(&collation, "collation", "", "how text is sorted, e.g. utf8mb4_unicode_ci, or en-US on PostgreSQL (default: the engine's own)")
 	f.IntVar(&backupRetention, "backup-retention-days", 0, "days to keep automated daily backups, 0-35 (0, the default, is off)")
 	f.BoolVar(&poolingEnabled, "pooling", false, "turn on connection pooling")
 	f.StringVar(&poolMode, "pool-mode", "", "connection pooling mode")
@@ -540,14 +590,14 @@ Find engines and versions with "pantech db engines", plans with
 	f.BoolVar(&storageAutoscale, "storage-autoscale", false, "automatically grow data volume as disk fills")
 	f.IntVar(&maxStorageGB, "max-storage-gb", 0, "maximum storage cap in GB for autoscaling")
 	f.StringVar(&paramGroupID, "parameter-group", "", "parameter group id (dbpg_...) to attach")
-	f.BoolVar(&auditLogging, "audit-logging", false, "enable database engine audit logging (pgaudit on PG, server_audit on MariaDB, general query log on MySQL)")
+	f.BoolVar(&auditLogging, "audit-logging", false, "keep an audit log on the server, read with pantech db logs --type audit (every statement on MySQL, which slows a busy database)")
 	f.BoolVar(&encrypted, "encrypted", false, "encrypt the data disk at rest, and so its snapshots and backups; it cannot be changed later")
 	f.BoolVar(&pitr, "pitr", false, "keep the transaction log for point-in-time copies (needs --backup-retention-days of 1 or more)")
 	f.StringVar(&restoreFrom, "restore-from", "", "make a copy of this database (db_...) as it was at --restore-time")
 	f.StringVar(&restoreTime, "restore-time", "", "the second to copy --restore-from at, RFC 3339 (e.g. 2026-12-15T03:46:30Z), inside its restore window")
 	f.StringVar(&storageTier, "storage-tier", "", "storage tier: gp_ssd or provisioned_iops")
-	f.IntVar(&provisionedIOPS, "iops", 0, "provisioned IOPS when using provisioned_iops tier (500-50000)")
-	f.IntVar(&autoPauseMinutes, "auto-pause-minutes", 0, "idle minutes before automatically stopping the database (0 = disabled)")
+	f.IntVar(&provisionedIOPS, "iops", 0, "provisioned IOPS for the data disk, one of the amounts in pantech db engines --json; those above 3000 are billed by the hour, also while stopped")
+	f.IntVar(&autoPauseMinutes, "auto-pause-minutes", 0, "stop the database after this many minutes with no connections, 15-10080 (default: never); it does not start by itself")
 	f.BoolVar(&standby, "standby", false, "keep a standby on another server host to fail over to (pantech db failover); billed as a second database, not in VPC zones")
 	f.StringVar(&zone, "zone", "", "zone, e.g. af-abj-1 (standard) or af-abj-2 (VPC), from pantech regions (required)")
 	f.StringVar(&subnet, "subnet", "", "VPC subnet, by id or name: required in a VPC zone, not allowed otherwise")

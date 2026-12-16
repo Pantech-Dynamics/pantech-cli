@@ -180,6 +180,13 @@ automatic engine updates in the weekly maintenance window
 autoscaling (`--storage-autoscale`, growing by 10 GB or 10% when less than 10%
 is free, up to `--max-storage-gb`).
 
+`pantech db create` sets up the new server with `--port`, `--charset` and
+`--collation`, `--timezone` and `--initial-db`; none of them can be changed
+later. `--audit-logging` keeps an audit log, read with
+`pantech db logs <db> --type audit`, and `--auto-pause-minutes 60` stops a
+database an hour after its last connection closes (`pantech db start` starts it
+again). `pantech db update` changes both.
+
 With backups on, `pantech db update <db> --pitr` keeps the database's
 transaction log too, and `pantech db get` shows its restore window.
 `pantech db create ... --restore-from <db> --restore-time 2026-12-15T03:46:30Z`

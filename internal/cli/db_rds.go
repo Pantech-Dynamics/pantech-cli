@@ -51,14 +51,14 @@ func newDBCACertCmd(a *app) *cobra.Command {
 
 func newDBUpdateCmd(a *app) *cobra.Command {
 	var name string
-	var deletionProtection, autoMinor, autoscale, tempLogins bool
+	var deletionProtection, autoMinor, autoscale, tempLogins, auditLogging bool
 	var tags []string
 	var maintDay string
-	var maintHour, backupHour, backupRetention, maxStorage int
+	var maintHour, backupHour, backupRetention, maxStorage, autoPause int
 	var pitr bool
 	cmd := &cobra.Command{
 		Use:   "update <database>",
-		Short: "Update a database's name, tags, backups, point-in-time recovery, maintenance window or storage autoscaling",
+		Short: "Update a database's name, tags, backups, point-in-time recovery, maintenance window, storage autoscaling, audit log or auto-pause",
 		Long: `Update a database's settings. Only the flags you pass change.
 
 Automated backups are taken daily at --backup-hour (UTC) and kept for
@@ -78,11 +78,21 @@ when less than 10% is free, up to --max-storage-gb (default: the most the
 plan allows). The extra storage is billed at the storage rate.
 
 With --temporary-logins, "pantech db iam-token" can make 15-minute logins
-for the database.`,
+for the database.
+
+With --audit-logging the server keeps an audit log, read with "pantech db logs
+--type audit". It uses up to about 1 GB of the storage. On PostgreSQL a change
+takes effect at the next reboot; on MySQL every statement is recorded, which
+slows a busy database.
+
+With --auto-pause-minutes the database is stopped after that many minutes with
+no connections, 15 to 10080; 0 turns it off. It does not start by itself:
+"pantech db start" does. Not for a read replica or a database with a standby.`,
 		Example: `  pantech db update app --backup-retention 7 --backup-hour 2
   pantech db update app --backup-retention 7 --pitr
   pantech db update app --auto-minor-upgrade --maintenance-day sun --maintenance-hour 3
-  pantech db update app --storage-autoscale --max-storage-gb 200`,
+  pantech db update app --storage-autoscale --max-storage-gb 200
+  pantech db update app --audit-logging --auto-pause-minutes 60`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
@@ -143,6 +153,12 @@ for the database.`,
 			if fl.Changed("temporary-logins") {
 				body["iam_auth_enabled"] = tempLogins
 			}
+			if fl.Changed("audit-logging") {
+				body["audit_logging_enabled"] = auditLogging
+			}
+			if fl.Changed("auto-pause-minutes") {
+				body["auto_pause_minutes"] = autoPause
+			}
 			if len(body) == 0 {
 				return &usageError{fmt.Errorf("pass at least one setting to change (see --help)"), cmd}
 			}
@@ -175,6 +191,8 @@ for the database.`,
 	f.IntVar(&maintHour, "maintenance-hour", 0, "hour the maintenance window starts, 0-23 UTC")
 	f.BoolVar(&autoscale, "storage-autoscale", false, "grow storage automatically when nearly full")
 	f.IntVar(&maxStorage, "max-storage-gb", 0, "most storage autoscaling grows to, in GB")
+	f.BoolVar(&auditLogging, "audit-logging", false, "keep an audit log on the server (pantech db logs --type audit)")
+	f.IntVar(&autoPause, "auto-pause-minutes", 0, "stop the database after this many minutes with no connections, 15-10080; 0 turns it off")
 	f.BoolVar(&tempLogins, "temporary-logins", false, "allow 15-minute logins from \"pantech db iam-token\"")
 	return cmd
 }

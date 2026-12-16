@@ -122,7 +122,7 @@ func newDBLogsCmd(a *app) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&logType, "type", "error", "log stream: error or slow")
+	cmd.Flags().StringVar(&logType, "type", "error", "log to read: error, slow or audit")
 	cmd.Flags().IntVar(&tail, "tail", 100, "number of lines to return (1-2000)")
 	return cmd
 }

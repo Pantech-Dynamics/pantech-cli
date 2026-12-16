@@ -183,9 +183,11 @@ is free, up to `--max-storage-gb`).
 `pantech db create` sets up the new server with `--port`, `--charset` and
 `--collation`, `--timezone` and `--initial-db`; none of them can be changed
 later. `--audit-logging` keeps an audit log, read with
-`pantech db logs <db> --type audit`, and `--auto-pause-minutes 60` pauses a
+`pantech db logs <db> --type audit`, `--public-access` makes a VPC database
+reachable from the internet from its access rules (the address is billed), and
+`--auto-pause-minutes 60` pauses a
 database an hour after its last connection closes; it starts again by itself
-when someone connects. `pantech db update` changes both.
+when someone connects. `pantech db update` changes all three.
 
 With backups on, `pantech db update <db> --pitr` keeps the database's
 transaction log too, and `pantech db get` shows its restore window.

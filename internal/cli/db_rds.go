@@ -55,10 +55,10 @@ func newDBUpdateCmd(a *app) *cobra.Command {
 	var tags []string
 	var maintDay string
 	var maintHour, backupHour, backupRetention, maxStorage, autoPause int
-	var pitr bool
+	var pitr, publicAccess bool
 	cmd := &cobra.Command{
 		Use:   "update <database>",
-		Short: "Update a database's name, tags, backups, point-in-time recovery, maintenance window, storage autoscaling, audit log or auto-pause",
+		Short: "Update a database's name, tags, backups, point-in-time recovery, maintenance window, storage autoscaling, audit log, auto-pause or public access",
 		Long: `Update a database's settings. Only the flags you pass change.
 
 Automated backups are taken daily at --backup-hour (UTC) and kept for
@@ -88,12 +88,19 @@ slows a busy database.
 With --auto-pause-minutes the database is paused after that many minutes with
 no connections, 15 to 10080; 0 turns it off. It is billed for storage only and
 starts again by itself when someone connects, which takes a few seconds; "pantech
-db start" starts it at once. Not for a read replica or a database with a standby.`,
+db start" starts it at once. Not for a read replica or a database with a standby.
+
+With --public-access a database in a VPC subnet is also reachable from the
+internet, at its own public hostname ("pantech db get" shows it after about a
+minute), from the addresses in its access rules ("pantech db access-rules"). The
+public address is billed by the hour while it is held, also while the database
+is stopped. --public-access=false gives it back.`,
 		Example: `  pantech db update app --backup-retention 7 --backup-hour 2
   pantech db update app --backup-retention 7 --pitr
   pantech db update app --auto-minor-upgrade --maintenance-day sun --maintenance-hour 3
   pantech db update app --storage-autoscale --max-storage-gb 200
-  pantech db update app --audit-logging --auto-pause-minutes 60`,
+  pantech db update app --audit-logging --auto-pause-minutes 60
+  pantech db update app --public-access`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
@@ -160,6 +167,14 @@ db start" starts it at once. Not for a read replica or a database with a standby
 			if fl.Changed("auto-pause-minutes") {
 				body["auto_pause_minutes"] = autoPause
 			}
+			if fl.Changed("public-access") {
+				if publicAccess {
+					if err := a.confirm(fmt.Sprintf("Make %s reachable from the internet? Its public address is billed by the hour while it is held, also while the database is stopped.", args[0])); err != nil {
+						return err
+					}
+				}
+				body["publicly_accessible"] = publicAccess
+			}
 			if len(body) == 0 {
 				return &usageError{fmt.Errorf("pass at least one setting to change (see --help)"), cmd}
 			}
@@ -194,6 +209,7 @@ db start" starts it at once. Not for a read replica or a database with a standby
 	f.IntVar(&maxStorage, "max-storage-gb", 0, "most storage autoscaling grows to, in GB")
 	f.BoolVar(&auditLogging, "audit-logging", false, "keep an audit log on the server (pantech db logs --type audit)")
 	f.IntVar(&autoPause, "auto-pause-minutes", 0, "pause the database after this many minutes with no connections, 15-10080; 0 turns it off")
+	f.BoolVar(&publicAccess, "public-access", false, "reach the database from the internet, from its access rules (VPC databases; the public address is billed)")
 	f.BoolVar(&tempLogins, "temporary-logins", false, "allow 15-minute logins from \"pantech db iam-token\"")
 	return cmd
 }

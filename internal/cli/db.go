@@ -300,6 +300,13 @@ func dbServerSettings(d *api.Database) []output.Pair {
 		}
 		out = append(out, output.Pair{"Audit log", v})
 	}
+	if d.PubliclyAccessible {
+		v := "being set up"
+		if d.PublicEndpoint != nil && *d.PublicEndpoint != "" {
+			v = fmt.Sprintf("%s:%d", *d.PublicEndpoint, d.Port)
+		}
+		out = append(out, output.Pair{"Public address", v})
+	}
 	if d.AutoPauseMinutes > 0 {
 		v := fmt.Sprintf("after %d minutes with no connections", d.AutoPauseMinutes)
 		if d.PausedAt != nil && *d.PausedAt != "" {
@@ -349,6 +356,7 @@ func newDBCreateCmd(a *app) *cobra.Command {
 	var initialDB, timezone, charset, collation string
 	var poolMode, paramGroupID, restoreFrom, restoreTime, storageTier string
 	var accessRules []string
+	var publicAccess bool
 	var storageGB, backupRetention, poolSize, maxStorageGB, provisionedIOPS, autoPauseMinutes, customPort int
 	var noAccessRules, passwordStdin, noWait bool
 	var poolingEnabled, storageAutoscale, auditLogging, standby, encrypted, pitr bool
@@ -501,6 +509,9 @@ Find engines and versions with "pantech db engines", plans with
 			if autoPauseMinutes > 0 {
 				body["auto_pause_minutes"] = autoPauseMinutes
 			}
+			if publicAccess {
+				body["publicly_accessible"] = true
+			}
 			if standby {
 				body["ha_enabled"] = true
 			}
@@ -599,6 +610,7 @@ Find engines and versions with "pantech db engines", plans with
 	f.StringVar(&storageTier, "storage-tier", "", "storage tier: gp_ssd or provisioned_iops")
 	f.IntVar(&provisionedIOPS, "iops", 0, "provisioned IOPS for the data disk, one of the amounts in pantech db engines --json; those above 3000 are billed by the hour, also while stopped")
 	f.IntVar(&autoPauseMinutes, "auto-pause-minutes", 0, "pause the database after this many minutes with no connections, 15-10080 (default: never); it starts again when someone connects")
+	f.BoolVar(&publicAccess, "public-access", false, "also reach the database from the internet, from its access rules (needs --subnet); the public address is billed by the hour on top of the order's price")
 	f.BoolVar(&standby, "standby", false, "keep a standby on another server host to fail over to (pantech db failover); billed as a second database, not in VPC zones")
 	f.StringVar(&zone, "zone", "", "zone, e.g. af-abj-1 (standard) or af-abj-2 (VPC), from pantech regions (required)")
 	f.StringVar(&subnet, "subnet", "", "VPC subnet, by id or name: required in a VPC zone, not allowed otherwise")

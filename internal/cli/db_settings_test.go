@@ -55,3 +55,22 @@ func TestDBUpdateAuditLogAndAutoPause(t *testing.T) {
 		t.Fatalf("sent %v", got)
 	}
 }
+
+func TestDBPublicAccess(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	body := strings.Replace(dbBody, `"port":5432,`, `"port":5432,"publicly_accessible":true,"public_endpoint":"db-1-public.af-abj-2.db.example.com",`, 1)
+	f.on("GET /databases/db_1", 200, body).on("PATCH /databases/db_1", 200, body)
+	// It costs money, so it is not sent without an answer.
+	if r := run(t, srv, "", "db", "update", "db_1", "--public-access"); r.err == nil || len(f.sent("PATCH", "/databases/db_1")) != 0 {
+		t.Fatalf("sent without a confirmation: %v", r.err)
+	}
+	if r := run(t, srv, "", "db", "update", "db_1", "--public-access", "--yes"); r.err != nil {
+		t.Fatal(r.err)
+	}
+	if got := f.sentJSON("PATCH", "/databases/db_1"); len(got) != 1 || got["publicly_accessible"] != true {
+		t.Fatalf("sent %v", got)
+	}
+	if r := run(t, srv, "", "db", "get", "db_1"); !strings.Contains(r.stdout, "db-1-public.af-abj-2.db.example.com:5432") {
+		t.Fatalf("get shows:\n%s", r.stdout)
+	}
+}

@@ -93,7 +93,6 @@ func newDBParamGroupsCmd(a *app) *cobra.Command {
 	createCmd.Flags().StringArrayVar(&params, "param", nil, "key=value parameter (repeatable)")
 	_ = createCmd.MarkFlagRequired("name")
 
-	var noWait bool
 	delCmd := &cobra.Command{
 		Use:   "delete <group-id>",
 		Short: "Delete a parameter group",
@@ -103,13 +102,20 @@ func newDBParamGroupsCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.runWrite(cmd, c, api.Request{
+			if err := a.confirm(fmt.Sprintf("Delete parameter group %s?", args[0])); err != nil {
+				return err
+			}
+			// Done when it returns: there is no operation to follow.
+			if _, err := c.Do(ctx(cmd), api.Request{
 				Method: http.MethodDelete,
 				Path:   "/database-parameter-groups/" + url.PathEscape(args[0]),
-			}, noWait, verb{"Deleting parameter group", "Deleted parameter group"}, args[0])
+			}, nil); err != nil {
+				return err
+			}
+			a.out.Success("Deleted parameter group %s.", args[0])
+			return nil
 		},
 	}
-	delCmd.Flags().BoolVar(&noWait, "no-wait", false, "return once accepted")
 	cmd.AddCommand(listCmd, createCmd, delCmd)
 	return cmd
 }

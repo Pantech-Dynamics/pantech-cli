@@ -170,3 +170,29 @@ func TestDBExportsLists(t *testing.T) {
 		}
 	}
 }
+
+// With an internet link offered, it is the one printed; --private-network
+// prints the private network's link instead.
+func TestDBExportPrefersTheInternetLink(t *testing.T) {
+	body := strings.Replace(exportsBody("https://s3.example.test/x?sig", "ab", 1000), `"download_url":`, `"internet_download_url":"https://download.example.test/x?sig","download_url":`, 1)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"db", "export", "db_1", "--yes"}, "https://download.example.test/x?sig"},
+		{[]string{"db", "export", "db_1", "--yes", "--private-network"}, "https://s3.example.test/x?sig"},
+	} {
+		f, srv := newFakeAPI(t)
+		f.on("GET /databases/db_1", 200, dbBody).
+			on("POST /databases/db_1/export", 202, opAccepted).
+			on("GET /operations/op_7", 200, opSucceeded).
+			on("GET /databases/db_1/exports", 200, body)
+		r := run(t, srv, "", tc.args...)
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if strings.TrimSpace(r.stdout) != tc.want {
+			t.Errorf("%v: stdout = %q, want %q", tc.args, r.stdout, tc.want)
+		}
+	}
+}

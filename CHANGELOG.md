@@ -9,6 +9,7 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+- `pantech db export` and `pantech db exports --download` use the link that works over the internet when the platform offers one; `--private-network` picks the link for servers on the private network.
 - `pantech db alerts list` shows whether each rule is firing and what the last check read. Alert rules are now checked every 5 minutes, and email the organization's owners and admins when one fires and when it recovers.
 - `pantech db create` accepts `--encrypted` (the data disk is encrypted at rest, where `pantech db engines --json` shows `encryption_available`), `--pitr`, `--restore-from` / `--restore-time`, `--audit-logging` and `--auto-pause-minutes`.
 - `pantech db create` sets up the new server with `--port`, `--charset`, `--collation`, `--timezone` and `--initial-db`, and takes `--iops` where `pantech db engines --json` lists `provisioned_iops` amounts. `pantech db update` changes `--audit-logging` and `--auto-pause-minutes`, and `pantech db logs --type audit` reads the audit log.

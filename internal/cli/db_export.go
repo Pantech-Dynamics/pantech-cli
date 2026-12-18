@@ -29,6 +29,18 @@ type dbExport struct {
 	CreatedAt   string  `json:"created_at"`
 	ExpiresAt   *string `json:"expires_at"`
 	DownloadURL *string `json:"download_url"`
+	// InternetDownloadURL is the same file through the internet download
+	// gateway; download_url works only from servers on the private network.
+	InternetDownloadURL *string `json:"internet_download_url"`
+}
+
+// link is the export's download link: over the internet when there is one,
+// unless privateNetwork asks for the private network's link.
+func (e dbExport) link(privateNetwork bool) string {
+	if !privateNetwork && str(e.InternetDownloadURL) != "" {
+		return str(e.InternetDownloadURL)
+	}
+	return str(e.DownloadURL)
 }
 
 func str(p *string) string {
@@ -48,7 +60,7 @@ func listDBExports(cmd *cobra.Command, c *api.Client, id string) ([]dbExport, []
 
 func newDBExportCmd(a *app) *cobra.Command {
 	var output string
-	var noWait bool
+	var noWait, privateNetwork bool
 	cmd := &cobra.Command{
 		Use:   "export <database>",
 		Short: "Export a database to a file you download",
@@ -61,7 +73,10 @@ database's admin. The database keeps serving while it runs, a little slower.
 
 It is billed once, when it succeeds: USD 0.011 per GB of the database's data,
 not of the smaller file. With --output it also downloads the file, resuming
-after a dropped connection, and checks its SHA-256.`,
+after a dropped connection, and checks its SHA-256.
+
+The link works over the internet. --private-network prints the link that
+works only from your servers on the private network instead.`,
 		Example: `  pantech db export app
   pantech db export app --output app.sql.gz`,
 		Args: cobra.ExactArgs(1),
@@ -109,29 +124,31 @@ after a dropped connection, and checks its SHA-256.`,
 					e = &exports[i]
 				}
 			}
-			if e == nil || str(e.DownloadURL) == "" {
+			if e == nil || e.link(privateNetwork) == "" {
 				return fmt.Errorf("the export finished but has no download link; see pantech db exports %s", args[0])
 			}
 			if a.out.JSON {
 				a.out.Value(e)
 			} else {
-				a.out.Line("%s", str(e.DownloadURL))
+				a.out.Line("%s", e.link(privateNetwork))
 				a.out.Note("%s, data %s. The link works until %s; anyone who has it can download the data.",
 					bytesText(e.SizeBytes), bytesText(e.DataBytes), str(e.ExpiresAt))
 			}
 			if output == "" {
 				return nil
 			}
-			return a.downloadExport(cmd, *e, output)
+			return a.downloadExport(cmd, *e, output, privateNetwork)
 		},
 	}
 	cmd.Flags().StringVarP(&output, "output", "o", "", "also download the file to this path")
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "return the operation id once accepted")
+	cmd.Flags().BoolVar(&privateNetwork, "private-network", false, "use the link for servers on the private network")
 	return cmd
 }
 
 func newDBExportsCmd(a *app) *cobra.Command {
 	var download, output string
+	var privateNetwork bool
 	cmd := &cobra.Command{
 		Use:   "exports <database>",
 		Short: "List a database's exports and their download links",
@@ -160,7 +177,7 @@ connection, and checks its SHA-256.`,
 						if output == "" {
 							output = args[0] + ".sql.gz"
 						}
-						return a.downloadExport(cmd, e, output)
+						return a.downloadExport(cmd, e, output, privateNetwork)
 					}
 				}
 				return fmt.Errorf("no export %s of %s; see pantech db exports %s", download, args[0], args[0])
@@ -196,6 +213,7 @@ connection, and checks its SHA-256.`,
 	}
 	cmd.Flags().StringVar(&download, "download", "", "download the export with this id")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "path for --download (default <database>.sql.gz)")
+	cmd.Flags().BoolVar(&privateNetwork, "private-network", false, "with --download, use the link for servers on the private network")
 	return cmd
 }
 
@@ -207,8 +225,8 @@ const downloadAttempts = 8
 
 // downloadExport writes the export to path, resuming with a Range request
 // after a dropped connection, and checks the SHA-256 the platform recorded.
-func (a *app) downloadExport(cmd *cobra.Command, e dbExport, path string) error {
-	link := str(e.DownloadURL)
+func (a *app) downloadExport(cmd *cobra.Command, e dbExport, path string, privateNetwork bool) error {
+	link := e.link(privateNetwork)
 	if link == "" {
 		return fmt.Errorf("export %s has no download link (it is %s, or its link has expired)", e.ID, e.Status)
 	}

@@ -365,7 +365,6 @@ type Database struct {
 	PerformanceInsightsRetentionDays int                                `json:"performance_insights_retention_days"`
 	AuditLoggingEnabled              bool                               `json:"audit_logging_enabled"`
 	IAMAuthEnabled                   bool                               `json:"iam_auth_enabled"`
-	BackupReplicationRegion          *string                            `json:"backup_replication_region"`
 	AutoPauseMinutes                 int                                `json:"auto_pause_minutes"`
 	PausedAt                         *string                            `json:"paused_at"`
 }

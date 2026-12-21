@@ -292,9 +292,6 @@ func dbServerSettings(d *api.Database) []output.Pair {
 	add("Character set", d.Charset)
 	add("Collation", d.Collation)
 	add("Time zone", d.Timezone)
-	if d.ProvisionedIOPS != nil && *d.ProvisionedIOPS > 0 {
-		out = append(out, output.Pair{"IOPS", fmt.Sprint(*d.ProvisionedIOPS)})
-	}
 	if d.AuditLoggingEnabled {
 		v := "on"
 		if d.PendingReboot {
@@ -356,10 +353,10 @@ func connectCommand(d *api.Database) string {
 func newDBCreateCmd(a *app) *cobra.Command {
 	var name, engine, version, plan, zone, subnet, adminUsername, fromSnapshot string
 	var initialDB, timezone, charset, collation string
-	var poolMode, paramGroupID, restoreFrom, restoreTime, storageTier string
+	var poolMode, paramGroupID, restoreFrom, restoreTime string
 	var accessRules []string
 	var publicAccess bool
-	var storageGB, backupRetention, poolSize, maxStorageGB, provisionedIOPS, autoPauseMinutes, customPort int
+	var storageGB, backupRetention, poolSize, maxStorageGB, autoPauseMinutes, customPort int
 	var noAccessRules, passwordStdin, noWait bool
 	var encryptionKeyRef string
 	var poolingEnabled, storageAutoscale, auditLogging, standby, encrypted, pitr bool
@@ -494,19 +491,6 @@ Find engines and versions with "pantech db engines", plans with
 			if restoreTime != "" {
 				body["restore_target_time"] = restoreTime
 			}
-			// --iops alone says which tier is meant.
-			if storageTier == "" && provisionedIOPS > 0 {
-				storageTier = "provisioned_iops"
-			}
-			if storageTier == "provisioned_iops" && provisionedIOPS <= 0 {
-				return &usageError{errors.New("--storage-tier provisioned_iops needs --iops (pantech db engines --json lists the amounts)"), cmd}
-			}
-			if storageTier != "" {
-				body["storage_tier"] = storageTier
-			}
-			if provisionedIOPS > 0 {
-				body["provisioned_iops"] = provisionedIOPS
-			}
 			if customPort > 0 {
 				body["custom_port"] = customPort
 			}
@@ -618,8 +602,6 @@ Find engines and versions with "pantech db engines", plans with
 	f.BoolVar(&pitr, "pitr", false, "keep the transaction log for point-in-time copies (needs --backup-retention-days of 1 or more)")
 	f.StringVar(&restoreFrom, "restore-from", "", "make a copy of this database (db_...) as it was at --restore-time")
 	f.StringVar(&restoreTime, "restore-time", "", "the second to copy --restore-from at, RFC 3339 (e.g. 2026-12-15T03:46:30Z), inside its restore window")
-	f.StringVar(&storageTier, "storage-tier", "", "storage tier: gp_ssd or provisioned_iops")
-	f.IntVar(&provisionedIOPS, "iops", 0, "provisioned IOPS for the data disk, one of the amounts in pantech db engines --json; those above 3000 are billed by the hour, also while stopped")
 	f.IntVar(&autoPauseMinutes, "auto-pause-minutes", 0, "pause the database after this many minutes with no connections, 15-10080 (default: never); it starts again when someone connects")
 	f.BoolVar(&publicAccess, "public-access", false, "also reach the database from the internet, from its access rules (needs --subnet); the public address is billed by the hour on top of the order's price")
 	f.BoolVar(&standby, "standby", false, "keep a standby on another server host to fail over to (pantech db failover); billed as a second database, not in VPC zones")

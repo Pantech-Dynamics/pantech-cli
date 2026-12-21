@@ -7,6 +7,10 @@ Every pull request that changes what the CLI does adds a line under
 **Unreleased**. Releasing turns that heading into the version and its date; the
 release workflow refuses a tag that has no section here.
 
+## Unreleased
+
+- `pantech db create` no longer has `--storage-tier` or `--iops`: the provisioned-IOPS storage tier is no longer offered. Databases that already have it keep it.
+
 ## v0.20.0 — 2026-12-21
 
 - `pantech db export` and `pantech db exports --download` use the link that works over the internet when the platform offers one; `--private-network` picks the link for servers on the private network.

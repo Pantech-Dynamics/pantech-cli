@@ -11,7 +11,7 @@ func TestDBCreateSendsServerSettings(t *testing.T) {
 	f, srv := newFakeAPI(t)
 	f.on("GET /plans", 200, plansBody).on("POST /databases", 202, accepted)
 	r := run(t, srv, "", append(create, "--port", "5544", "--charset", "latin1", "--collation", "latin1_bin",
-		"--timezone", "Africa/Lagos", "--initial-db", "shop", "--audit-logging", "--auto-pause-minutes", "60", "--iops", "6000")...)
+		"--timezone", "Africa/Lagos", "--initial-db", "shop", "--audit-logging", "--auto-pause-minutes", "60")...)
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
@@ -19,7 +19,6 @@ func TestDBCreateSendsServerSettings(t *testing.T) {
 	for k, v := range map[string]any{
 		"custom_port": float64(5544), "charset": "latin1", "collation": "latin1_bin", "timezone": "Africa/Lagos",
 		"initial_database_name": "shop", "audit_logging_enabled": true, "auto_pause_minutes": float64(60),
-		"storage_tier": "provisioned_iops", "provisioned_iops": float64(6000),
 	} {
 		if got[k] != v {
 			t.Errorf("%s = %v, want %v", k, got[k], v)
@@ -37,10 +36,6 @@ func TestDBCreateSendsServerSettings(t *testing.T) {
 		if v, ok := got[k]; ok {
 			t.Errorf("sent %s = %v without its flag", k, v)
 		}
-	}
-
-	if r := run(t, srv, "", append(create, "--storage-tier", "provisioned_iops")...); !IsUsage(r.err) {
-		t.Fatalf("the tier without --iops: err = %v", r.err)
 	}
 }
 

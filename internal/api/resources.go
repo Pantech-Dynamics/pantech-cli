@@ -263,6 +263,7 @@ type DatabaseStorageOption struct {
 	MinIsPlanDisk        bool    `json:"min_is_plan_disk"`
 	MaxGB                int     `json:"max_gb"`
 	StepGB               int     `json:"step_gb"`
+	ProvisionedIOPS      []int   `json:"provisioned_iops"`
 	PricePerGBMonthMinor *int64  `json:"price_per_gb_month_minor"`
 	Currency             *string `json:"currency"`
 }
@@ -289,29 +290,84 @@ type DatabaseIgnoredSecurityGroupRule struct {
 }
 
 type Database struct {
-	ID                        string                             `json:"id"`
-	Name                      string                             `json:"name"`
-	Engine                    string                             `json:"engine"`
-	Version                   string                             `json:"version"`
-	Port                      int                                `json:"port"`
-	PlanID                    string                             `json:"plan_id"`
-	DataVolumeSizeGB          int                                `json:"data_volume_size_gb"`
-	PendingDataVolumeSizeGB   *int                               `json:"pending_data_volume_size_gb"`
-	ZoneID                    string                             `json:"zone_id"`
-	SubnetID                  *string                            `json:"subnet_id"`
-	Hostname                  *string                            `json:"hostname"`
-	PrivateIP                 *string                            `json:"private_ip"`
-	AdminUsername             string                             `json:"admin_username"`
-	DesiredState              string                             `json:"desired_state"`
-	ObservedState             string                             `json:"observed_state"`
-	Generation                int                                `json:"generation"`
-	ObservedGeneration        int                                `json:"observed_generation"`
-	AccessRules               []DatabaseAccessRule               `json:"access_rules"`
-	SecurityGroupIDs          []string                           `json:"security_group_ids"`
-	EffectiveAccessRules      []DatabaseEffectiveAccessRule      `json:"effective_access_rules"`
-	IgnoredSecurityGroupRules []DatabaseIgnoredSecurityGroupRule `json:"ignored_security_group_rules"`
-	FailureCode               *string                            `json:"failure_code"`
-	CreatedAt                 *string                            `json:"created_at"`
+	ID                               string                             `json:"id"`
+	Name                             string                             `json:"name"`
+	Engine                           string                             `json:"engine"`
+	Version                          string                             `json:"version"`
+	Port                             int                                `json:"port"`
+	PlanID                           string                             `json:"plan_id"`
+	DataVolumeSizeGB                 int                                `json:"data_volume_size_gb"`
+	PendingDataVolumeSizeGB          *int                               `json:"pending_data_volume_size_gb"`
+	ZoneID                           string                             `json:"zone_id"`
+	SubnetID                         *string                            `json:"subnet_id"`
+	Hostname                         *string                            `json:"hostname"`
+	PrivateIP                        *string                            `json:"private_ip"`
+	AdminUsername                    string                             `json:"admin_username"`
+	DesiredState                     string                             `json:"desired_state"`
+	ObservedState                    string                             `json:"observed_state"`
+	Generation                       int                                `json:"generation"`
+	ObservedGeneration               int                                `json:"observed_generation"`
+	AccessRules                      []DatabaseAccessRule               `json:"access_rules"`
+	SecurityGroupIDs                 []string                           `json:"security_group_ids"`
+	EffectiveAccessRules             []DatabaseEffectiveAccessRule      `json:"effective_access_rules"`
+	IgnoredSecurityGroupRules        []DatabaseIgnoredSecurityGroupRule `json:"ignored_security_group_rules"`
+	FailureCode                      *string                            `json:"failure_code"`
+	CreatedAt                        *string                            `json:"created_at"`
+	TLSRequired                      bool                               `json:"tls_required"`
+	DeletionProtection               bool                               `json:"deletion_protection"`
+	Tags                             map[string]string                  `json:"tags"`
+	DiskTotalBytes                   *int64                             `json:"disk_total_bytes"`
+	DiskUsedBytes                    *int64                             `json:"disk_used_bytes"`
+	DiskAvailBytes                   *int64                             `json:"disk_avail_bytes"`
+	DiskUsedPercent                  *int                               `json:"disk_used_percent"`
+	DiskMetricsUpdatedAt             *string                            `json:"disk_metrics_updated_at"`
+	PendingPlanID                    *string                            `json:"pending_plan_id"`
+	TLSCertificateNotAfter           *string                            `json:"tls_certificate_not_after"`
+	MaintenanceWindowDay             int                                `json:"maintenance_window_day"`
+	MaintenanceWindowHourUTC         int                                `json:"maintenance_window_hour_utc"`
+	AutoMinorVersionUpgrade          bool                               `json:"auto_minor_version_upgrade"`
+	BackupWindowHourUTC              int                                `json:"backup_window_hour_utc"`
+	BackupRetentionDays              int                                `json:"backup_retention_days"`
+	PITREnabled                      bool                               `json:"pitr_enabled"`
+	EarliestRestorableTime           *string                            `json:"earliest_restorable_time"`
+	LatestRestorableTime             *string                            `json:"latest_restorable_time"`
+	Encrypted                        bool                               `json:"encrypted"`
+	KMSKeyID                         *string                            `json:"kms_key_id"`
+	InitialDatabaseName              *string                            `json:"initial_database_name"`
+	Charset                          *string                            `json:"charset"`
+	Collation                        *string                            `json:"collation"`
+	Timezone                         *string                            `json:"timezone"`
+	EngineMetricsJSON                *string                            `json:"engine_metrics_json"`
+	PrimaryDatabaseID                *string                            `json:"primary_database_id"`
+	ReplicaRole                      string                             `json:"replica_role"`
+	ReplicationLagMS                 *int64                             `json:"replication_lag_ms"`
+	ReplicationDelaySeconds          int                                `json:"replication_delay_seconds"`
+	HAEnabled                        bool                               `json:"ha_enabled"`
+	StandbyZoneID                    *string                            `json:"standby_zone_id"`
+	LastFailoverAt                   *string                            `json:"last_failover_at"`
+	PoolingEnabled                   bool                               `json:"pooling_enabled"`
+	PoolMode                         string                             `json:"pool_mode"`
+	PoolSize                         int                                `json:"pool_size"`
+	PooledPort                       *int                               `json:"pooled_port"`
+	PooledHostname                   *string                            `json:"pooled_hostname"`
+	StorageAutoscalingEnabled        bool                               `json:"storage_autoscaling_enabled"`
+	MaxStorageGB                     *int                               `json:"max_storage_gb"`
+	StorageTier                      string                             `json:"storage_tier"`
+	ProvisionedIOPS                  *int                               `json:"provisioned_iops"`
+	CustomPort                       *int                               `json:"custom_port"`
+	PubliclyAccessible               bool                               `json:"publicly_accessible"`
+	PublicEndpoint                   *string                            `json:"public_endpoint"`
+	PrivateLinkEnabled               bool                               `json:"private_link_enabled"`
+	ParameterGroupID                 *string                            `json:"parameter_group_id"`
+	PendingReboot                    bool                               `json:"pending_reboot"`
+	EnabledExtensions                []string                           `json:"enabled_extensions"`
+	PerformanceInsightsEnabled       bool                               `json:"performance_insights_enabled"`
+	PerformanceInsightsRetentionDays int                                `json:"performance_insights_retention_days"`
+	AuditLoggingEnabled              bool                               `json:"audit_logging_enabled"`
+	IAMAuthEnabled                   bool                               `json:"iam_auth_enabled"`
+	BackupReplicationRegion          *string                            `json:"backup_replication_region"`
+	AutoPauseMinutes                 int                                `json:"auto_pause_minutes"`
+	PausedAt                         *string                            `json:"paused_at"`
 }
 
 type DatabaseOrderAccepted struct {

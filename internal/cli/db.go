@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -32,8 +33,8 @@ func newDBCmd(a *app) *cobra.Command {
 		Aliases: []string{"database", "databases"},
 		Short:   "Create and manage PostgreSQL, MySQL and MariaDB databases",
 		Long: `Create and manage single-node PostgreSQL, MySQL and MariaDB databases. A
-database is never on a public address: it is reached from the CIDRs in its
-access rules. It is paid for upfront and billed like a VM of the same plan.`,
+database is reached from the CIDRs in its access rules, privately unless you
+turn on public access. It is paid for upfront and billed like a VM of the same plan.`,
 	}
 	cmd.AddCommand(
 		newDBEnginesCmd(a),
@@ -42,10 +43,34 @@ access rules. It is paid for upfront and billed like a VM of the same plan.`,
 		newDBCreateCmd(a),
 		newDBPowerCmd(a, "start", "Start a stopped database", "", verb{"Starting", "Started"}),
 		newDBPowerCmd(a, "stop", "Stop a running database", "Stop %s? Connections to it are dropped, and it stays billed.", verb{"Stopping", "Stopped"}),
+		newDBPowerCmd(a, "reboot", "Reboot a running database", "Reboot %s? Active connections will drop briefly.", verb{"Rebooting", "Rebooted"}),
+		newDBUpdateCmd(a),
+		newDBResizeCmd(a),
+		newDBMetricsCmd(a),
+		newDBMaintenanceCmd(a),
+		newDBLogsCmd(a),
+		newDBInsightsCmd(a),
+		newDBAlertsCmd(a),
+		newDBUsersCmd(a),
+		newDBLogicalCmd(a),
+		newDBPoolingCmd(a),
+		newDBReplicasCmd(a),
+		newDBPromoteCmd(a),
+		newDBFailoverCmd(a),
+		newDBBlueGreenCmd(a),
+		newDBKeysCmd(a),
+		newDBPrivateEndpointsCmd(a),
+		newDBExportCmd(a),
+		newDBExportsCmd(a),
+		newDBParamGroupsCmd(a),
+		newDBExtensionsCmd(a),
+		newDBRecommendationsCmd(a),
+		newDBCACertCmd(a),
 		deleteCmd(a, databaseKind, "Its data is erased.", resolveDatabase),
 		newDBAccessRulesCmd(a),
 		newDBSecurityGroupsCmd(a),
 		newDBPasswordCmd(a),
+		newDBIAMTokenCmd(a),
 		newDBStorageCmd(a),
 		newDBSnapshotsCmd(a),
 		newOrdersCmd(a, "/database-orders", "Database"),
@@ -219,6 +244,16 @@ func dbDetail(out *output.Printer, d *api.Database) output.Detail {
 			{{"Created", output.When(d.CreatedAt)}},
 		},
 	}
+	if d.PITREnabled {
+		window := "being built: it opens once a backup has finished"
+		if d.EarliestRestorableTime != nil && d.LatestRestorableTime != nil {
+			window = *d.EarliestRestorableTime + " to " + *d.LatestRestorableTime
+		}
+		det.Sections[len(det.Sections)-1] = append(det.Sections[len(det.Sections)-1], output.Pair{"Restore window", window})
+	}
+	if settings := dbServerSettings(d); len(settings) > 0 {
+		det.Sections = append(det.Sections, settings)
+	}
 	if len(d.SecurityGroupIDs) > 0 {
 		var applied []output.Pair
 		for _, r := range d.EffectiveAccessRules {
@@ -233,6 +268,9 @@ func dbDetail(out *output.Printer, d *api.Database) output.Detail {
 		}
 		det.Sections = append(det.Sections[:2], append([][]output.Pair{applied}, det.Sections[2:]...)...)
 	}
+	if p := dbPooler(out, d); p != "" {
+		det.Sections[1] = append(det.Sections[1], output.Pair{"Pooler", p})
+	}
 	if d.FailureCode != nil && *d.FailureCode != "" {
 		det.Sections = append(det.Sections, []output.Pair{{"Failed", *d.FailureCode}})
 	}
@@ -240,6 +278,58 @@ func dbDetail(out *output.Printer, d *api.Database) output.Detail {
 		det.Next = [][2]string{{"Connect", connectCommand(d)}}
 	}
 	return det
+}
+
+// dbServerSettings are the settings that are not the engine's own defaults.
+func dbServerSettings(d *api.Database) []output.Pair {
+	var out []output.Pair
+	add := func(label string, v *string) {
+		if v != nil && *v != "" {
+			out = append(out, output.Pair{label, *v})
+		}
+	}
+	add("First database", d.InitialDatabaseName)
+	add("Character set", d.Charset)
+	add("Collation", d.Collation)
+	add("Time zone", d.Timezone)
+	if d.ProvisionedIOPS != nil && *d.ProvisionedIOPS > 0 {
+		out = append(out, output.Pair{"IOPS", fmt.Sprint(*d.ProvisionedIOPS)})
+	}
+	if d.AuditLoggingEnabled {
+		v := "on"
+		if d.PendingReboot {
+			v += " (a change is waiting for a reboot)"
+		}
+		out = append(out, output.Pair{"Audit log", v})
+	}
+	if d.PubliclyAccessible {
+		v := "being set up"
+		if d.PublicEndpoint != nil && *d.PublicEndpoint != "" {
+			v = fmt.Sprintf("%s:%d", *d.PublicEndpoint, d.Port)
+		}
+		out = append(out, output.Pair{"Public address", v})
+	}
+	if d.AutoPauseMinutes > 0 {
+		v := fmt.Sprintf("after %d minutes with no connections", d.AutoPauseMinutes)
+		if d.PausedAt != nil && *d.PausedAt != "" {
+			v += " (paused now; it starts when someone connects)"
+		}
+		out = append(out, output.Pair{"Auto-pause", v})
+	}
+	return out
+}
+
+// dbPooler is the connection pooler's endpoint while it runs, "starting"
+// while it is asked for and not running yet, and "" when it is off.
+func dbPooler(out *output.Printer, d *api.Database) string {
+	if d.PooledPort != nil && *d.PooledPort > 0 {
+		host := output.Or(d.Hostname)
+		return fmt.Sprintf("%s:%d", host, *d.PooledPort) + out.Dim(fmt.Sprintf(" (%s, %d per login)", d.PoolMode, d.PoolSize))
+	}
+	if d.PoolingEnabled {
+		return out.Dim("starting")
+	}
+	return ""
 }
 
 func dbStorage(out *output.Printer, d *api.Database) string {
@@ -252,16 +342,27 @@ func dbStorage(out *output.Printer, d *api.Database) string {
 
 func connectCommand(d *api.Database) string {
 	if d.Engine == "postgresql" {
-		return fmt.Sprintf("psql \"host=%s port=%d user=%s dbname=postgres sslmode=require\"", *d.Hostname, d.Port, d.AdminUsername)
+		if d.TLSRequired {
+			return fmt.Sprintf("psql \"host=%s port=%d user=%s dbname=defaultdb sslmode=verify-full sslrootcert=pantech-database-ca.pem\"", *d.Hostname, d.Port, d.AdminUsername)
+		}
+		return fmt.Sprintf("psql \"host=%s port=%d user=%s dbname=defaultdb sslmode=require\"", *d.Hostname, d.Port, d.AdminUsername)
+	}
+	if d.TLSRequired {
+		return fmt.Sprintf("mysql -h %s -P %d -u %s -p --ssl-mode=VERIFY_IDENTITY --ssl-ca=pantech-database-ca.pem", *d.Hostname, d.Port, d.AdminUsername)
 	}
 	return fmt.Sprintf("mysql -h %s -P %d -u %s -p", *d.Hostname, d.Port, d.AdminUsername)
 }
 
 func newDBCreateCmd(a *app) *cobra.Command {
-	var name, engine, version, plan, zone, subnet, adminUsername string
+	var name, engine, version, plan, zone, subnet, adminUsername, fromSnapshot string
+	var initialDB, timezone, charset, collation string
+	var poolMode, paramGroupID, restoreFrom, restoreTime, storageTier string
 	var accessRules []string
-	var storageGB int
+	var publicAccess bool
+	var storageGB, backupRetention, poolSize, maxStorageGB, provisionedIOPS, autoPauseMinutes, customPort int
 	var noAccessRules, passwordStdin, noWait bool
+	var encryptionKeyRef string
+	var poolingEnabled, storageAutoscale, auditLogging, standby, encrypted, pitr bool
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a database",
@@ -337,6 +438,93 @@ Find engines and versions with "pantech db engines", plans with
 				body["storage_gb"] = storageGB
 				size = fmt.Sprintf("%s, %d GB storage", plan, storageGB)
 			}
+			if fromSnapshot != "" {
+				body["source_snapshot_id"] = fromSnapshot
+			}
+			if initialDB != "" {
+				body["initial_database_name"] = initialDB
+			}
+			if timezone != "" {
+				body["timezone"] = timezone
+			}
+			if cmd.Flags().Changed("backup-retention-days") {
+				body["backup_retention_days"] = backupRetention
+			}
+			if poolingEnabled {
+				return fmt.Errorf("connection pooling is turned on once the database is running: pantech db pooling on <database>")
+			}
+			if storageAutoscale {
+				body["storage_autoscaling_enabled"] = true
+				if maxStorageGB > 0 {
+					body["max_storage_gb"] = maxStorageGB
+				}
+			}
+			if paramGroupID != "" {
+				body["parameter_group_id"] = paramGroupID
+			}
+			if auditLogging {
+				body["audit_logging_enabled"] = true
+			}
+			if encrypted {
+				body["encrypted"] = true
+			}
+			if encryptionKeyRef != "" {
+				id, err := resolveEncryptionKey(cmd, c, encryptionKeyRef)
+				if err != nil {
+					return err
+				}
+				body["kms_key_id"] = id
+			}
+			if pitr {
+				body["pitr_enabled"] = true
+			}
+			if (restoreFrom == "") != (restoreTime == "") {
+				return &usageError{errors.New("--restore-from and --restore-time go together"), cmd}
+			}
+			if restoreFrom != "" {
+				if _, err := time.Parse(time.RFC3339, restoreTime); err != nil {
+					return &usageError{fmt.Errorf("--restore-time %q is not an RFC 3339 time such as 2026-12-15T03:46:30Z", restoreTime), cmd}
+				}
+				id, err := resolveDatabase(cmd, c, restoreFrom)
+				if err != nil {
+					return err
+				}
+				body["restore_from_database_id"] = id
+			}
+			if restoreTime != "" {
+				body["restore_target_time"] = restoreTime
+			}
+			// --iops alone says which tier is meant.
+			if storageTier == "" && provisionedIOPS > 0 {
+				storageTier = "provisioned_iops"
+			}
+			if storageTier == "provisioned_iops" && provisionedIOPS <= 0 {
+				return &usageError{errors.New("--storage-tier provisioned_iops needs --iops (pantech db engines --json lists the amounts)"), cmd}
+			}
+			if storageTier != "" {
+				body["storage_tier"] = storageTier
+			}
+			if provisionedIOPS > 0 {
+				body["provisioned_iops"] = provisionedIOPS
+			}
+			if customPort > 0 {
+				body["custom_port"] = customPort
+			}
+			if charset != "" {
+				body["charset"] = charset
+			}
+			if collation != "" {
+				body["collation"] = collation
+			}
+			if autoPauseMinutes > 0 {
+				body["auto_pause_minutes"] = autoPauseMinutes
+			}
+			if publicAccess {
+				body["publicly_accessible"] = true
+			}
+			if standby {
+				body["ha_enabled"] = true
+			}
 
 			p := findPlan(cmd, c, plan, "vpc")
 			if storageGB > 0 {
@@ -356,6 +544,9 @@ Find engines and versions with "pantech db engines", plans with
 					amount = "from " + price
 				}
 				question = fmt.Sprintf("Create database %s (%s %s, %s) for %s a month?", name, engine, version, size, amount)
+			}
+			if standby {
+				question = strings.TrimSuffix(question, "?") + ", plus a standby on another server host billed at the same rate?"
 			}
 			if err := a.confirm(question); err != nil {
 				return err
@@ -408,6 +599,30 @@ Find engines and versions with "pantech db engines", plans with
 	f.StringVar(&engine, "engine", "", "postgresql, mysql or mariadb (required)")
 	f.StringVar(&version, "version", "", "a version from pantech db engines, e.g. 18 (required)")
 	f.StringVar(&plan, "plan", "", "plan slug, from pantech plans: vCPU, memory and storage (required)")
+	f.StringVar(&fromSnapshot, "from-snapshot", "", "restore data disk from a database snapshot id (snap_...)")
+	f.StringVar(&initialDB, "initial-db", "", "a database to create on the new server (PostgreSQL always has defaultdb too)")
+	f.StringVar(&timezone, "timezone", "", "time zone sessions start in, e.g. Africa/Lagos (default: UTC)")
+	f.IntVar(&customPort, "port", 0, "port the engine listens on, 1024-65535 (default: the engine's own, 5432 or 3306)")
+	f.StringVar(&charset, "charset", "", "character set of new databases, MySQL and MariaDB only (default: utf8mb4)")
+	f.StringVar(&collation, "collation", "", "how text is sorted, e.g. utf8mb4_unicode_ci, or en-US on PostgreSQL (default: the engine's own)")
+	f.IntVar(&backupRetention, "backup-retention-days", 0, "days to keep automated daily backups, 0-35 (0, the default, is off)")
+	f.BoolVar(&poolingEnabled, "pooling", false, "run a connection pooler on the server, billed while it runs (the database's vCPUs, at least 2, at USD 0.0165 per vCPU-hour)")
+	f.StringVar(&poolMode, "pool-mode", "", "with --pooling: transaction (the default) or session")
+	f.IntVar(&poolSize, "pool-size", 0, "with --pooling: server connections per database and login, 1-500 (default: 25)")
+	f.BoolVar(&storageAutoscale, "storage-autoscale", false, "automatically grow data volume as disk fills")
+	f.IntVar(&maxStorageGB, "max-storage-gb", 0, "maximum storage cap in GB for autoscaling")
+	f.StringVar(&paramGroupID, "parameter-group", "", "parameter group id (dbpg_...) to attach")
+	f.BoolVar(&auditLogging, "audit-logging", false, "keep an audit log on the server, read with pantech db logs --type audit (every statement on MySQL, which slows a busy database)")
+	f.BoolVar(&encrypted, "encrypted", false, "encrypt the data disk at rest, and so its snapshots and backups; it cannot be changed later")
+	f.StringVar(&encryptionKeyRef, "encryption-key", "", "your own encryption key, name or id (see: pantech db keys list); needs --encrypted")
+	f.BoolVar(&pitr, "pitr", false, "keep the transaction log for point-in-time copies (needs --backup-retention-days of 1 or more)")
+	f.StringVar(&restoreFrom, "restore-from", "", "make a copy of this database (db_...) as it was at --restore-time")
+	f.StringVar(&restoreTime, "restore-time", "", "the second to copy --restore-from at, RFC 3339 (e.g. 2026-12-15T03:46:30Z), inside its restore window")
+	f.StringVar(&storageTier, "storage-tier", "", "storage tier: gp_ssd or provisioned_iops")
+	f.IntVar(&provisionedIOPS, "iops", 0, "provisioned IOPS for the data disk, one of the amounts in pantech db engines --json; those above 3000 are billed by the hour, also while stopped")
+	f.IntVar(&autoPauseMinutes, "auto-pause-minutes", 0, "pause the database after this many minutes with no connections, 15-10080 (default: never); it starts again when someone connects")
+	f.BoolVar(&publicAccess, "public-access", false, "also reach the database from the internet, from its access rules (needs --subnet); the public address is billed by the hour on top of the order's price")
+	f.BoolVar(&standby, "standby", false, "keep a standby on another server host to fail over to (pantech db failover); billed as a second database, not in VPC zones")
 	f.StringVar(&zone, "zone", "", "zone, e.g. af-abj-1 (standard) or af-abj-2 (VPC), from pantech regions (required)")
 	f.StringVar(&subnet, "subnet", "", "VPC subnet, by id or name: required in a VPC zone, not allowed otherwise")
 	f.StringVar(&adminUsername, "admin-username", "", "the admin login: 3 to 32 lowercase letters, digits or underscores, starting with a letter (default: dbadmin)")

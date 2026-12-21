@@ -7,6 +7,57 @@ Every pull request that changes what the CLI does adds a line under
 **Unreleased**. Releasing turns that heading into the version and its date; the
 release workflow refuses a tag that has no section here.
 
+## Unreleased
+
+- `pantech db export` and `pantech db exports --download` use the link that works over the internet when the platform offers one; `--private-network` picks the link for servers on the private network.
+- `pantech db alerts list` shows whether each rule is firing and what the last check read. Alert rules are now checked every 5 minutes, and email the organization's owners and admins when one fires and when it recovers.
+- `pantech db create` accepts `--encrypted` (the data disk is encrypted at rest, where `pantech db engines --json` shows `encryption_available`), `--pitr`, `--restore-from` / `--restore-time`, `--audit-logging` and `--auto-pause-minutes`.
+- `pantech db create` sets up the new server with `--port`, `--charset`, `--collation`, `--timezone` and `--initial-db`, and takes `--iops` where `pantech db engines --json` lists `provisioned_iops` amounts. `pantech db update` changes `--audit-logging` and `--auto-pause-minutes`, and `pantech db logs --type audit` reads the audit log.
+- Point-in-time recovery: `pantech db update --pitr` keeps a database's transaction log (with backups on), `pantech db get` shows its restore window, and `pantech db create --restore-from <database> --restore-time <RFC 3339>` makes a copy as it was at that second. A bad or missing `--restore-time` is refused before anything is ordered.
+- `pantech db replicas list|create`, `pantech db promote`: read replicas on another server, and making one a standalone database. `--delay-seconds` keeps a replica up to 24 hours behind on purpose, so a mistake on the primary can be left out by promoting it in time.
+- `pantech db update --public-access` and `pantech db create --public-access`: reach a database in a VPC from the internet at its own public hostname, from the addresses in its access rules. The public address is billed while it is held.
+- `pantech db create --pooling` (with `--pool-mode` and `--pool-size`) creates the database with connection pooling on.
+- `pantech db create --standby` and `pantech db failover`: a standby on another server host, billed as a second database, and moving the database onto it.
+- `pantech db keys list|create|enable|disable|delete`: your own encryption keys for databases, used with `pantech db create --encrypted --encryption-key <key>`. While a key is disabled no database that uses it can start; one that is running keeps running.
+- `pantech db private-endpoints list|create|delete`: reach a database from another of your VPCs at a private address. Billed by the hour as a server of the smallest plan.
+- `pantech db blue-green list|create|switchover|cancel`: build a green copy of a database with a newer engine version (`--engine-version`), a new plan or a parameter group, test it on its own hostname, and switch over with one short pause; the old server is kept 24 hours.
+- `pantech db iam-token <db> --user <name>` makes a 15-minute login that acts
+  as one of the database's users; `pantech db update --temporary-logins`
+  turns them on.
+- `pantech db update` sets automated daily backups (`--backup-retention`,
+  `--backup-hour`), automatic engine updates in the weekly maintenance window
+  (`--auto-minor-upgrade`, `--maintenance-day`, `--maintenance-hour`) and
+  storage autoscaling (`--storage-autoscale`, `--max-storage-gb`).
+- Managed Databases lifecycle & TLS controls: `pantech db ca-certificate`,
+  `pantech db reboot`, `pantech db update` (display name, `--deletion-protection`,
+  `--tag`), `pantech db resize` (in-place vertical compute plan scaling),
+  `pantech db metrics` (disk usage visibility), `--from-snapshot` on
+  `pantech db create`, and `--final-snapshot` on `pantech db delete`.
+- Managed Databases inside the server: `pantech db users create|delete`
+  (`--password-stdin`, `--database` to grant one logical database),
+  `pantech db dbs create|delete`, `pantech db extensions set` (PostgreSQL),
+  `pantech db param-groups list|create|delete` (applied in the engine once
+  attached with `pantech db update`), `pantech db logs` (`error` or `slow`,
+  live from the server), `pantech db insights` (top queries),
+  `pantech db maintenance list|apply` (engine updates found on the server) and
+  `pantech db alerts list|set|delete`.
+- Connection pooling: `pantech db pooling on <db>` (`--mode transaction|session`,
+  `--size`) starts the pooler on the database's server, port 6432 on PostgreSQL
+  and 6033 on MySQL and MariaDB, and asks first since it is billed while it
+  runs; `pantech db pooling off <db>` stops it. `pantech db get` shows the
+  pooler's endpoint. `--pooling`, `--pool-mode` and `--pool-size` on
+  `pantech db create` are deprecated: pooling is turned on once the database
+  runs.
+- Database export: `pantech db export <db>` exports the database's data as a
+  gzip-compressed SQL file and prints a link to download it, valid for 24
+  hours. It asks first, since it is billed once it succeeds (USD 0.011 per GB
+  of the database's data). `--output` also downloads the file, resuming after a
+  dropped connection and checking its SHA-256. `pantech db exports <db>` lists
+  exports; `--download <id>` downloads one. `--bucket`, `--prefix` and
+  `--format` are gone: the export is a download link, SQL only.
+- `pantech db get` connection strings now target `dbname=defaultdb` with
+  verified TLS flags against the managed database host URL.
+
 ## v0.19.0 — 2026-12-16
 
 ### Added

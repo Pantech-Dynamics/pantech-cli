@@ -54,9 +54,15 @@ pantech vm list | get | create | start | stop | reboot | delete | ssh | change-s
 pantech vm private-network attach | detach
 pantech vm dynamic-ip get | set | rotate | off
 pantech vm orders list | get
-pantech db engines | list | get | create | start | stop | delete          (alias: database)
-pantech db access-rules set | add | remove | security-groups set | password set | password reset | orders list | get
+pantech db engines | list | get | create | start | stop | reboot | update | resize | delete          (alias: database)
+pantech db ca-certificate | metrics | access-rules set | add | remove | security-groups set | password set | password reset | orders list | get
 pantech db storage resize | snapshots list | get | create | delete
+pantech db users create | delete | dbs create | delete | extensions set | param-groups list | create | delete
+pantech db logs | insights | maintenance list | apply | alerts list | set | delete
+pantech db pooling on | off
+pantech db keys list | create | enable | disable | delete          (your own encryption keys)
+pantech db private-endpoints list | create | delete                (reach a database from another VPC)
+pantech db export | exports
 pantech volumes list | get | create | attach | detach | delete
 pantech snapshots list | get | create | delete
 pantech networks list | get | create | delete | subnets list | create | delete
@@ -168,6 +174,35 @@ resize in flight is growing to. Both check the size against the zone's limits
 (minimum, maximum and step, which `db engines` lists with the price per GB)
 before anything is sent; when those cannot be read, the API decides. `db snapshots schedule` takes them automatically. `db snapshots` takes crash-consistent snapshots
 of the data disk, billed until deleted.
+
+`pantech db update` sets automated daily backups (`--backup-retention` days,
+0 turns them off; backups up to the database's own storage size are free),
+automatic engine updates in the weekly maintenance window
+(`--auto-minor-upgrade --maintenance-day sun --maintenance-hour 3`) and storage
+autoscaling (`--storage-autoscale`, growing by 10 GB or 10% when less than 10%
+is free, up to `--max-storage-gb`).
+
+`pantech db create` sets up the new server with `--port`, `--charset` and
+`--collation`, `--timezone` and `--initial-db`; none of them can be changed
+later. `--audit-logging` keeps an audit log, read with
+`pantech db logs <db> --type audit`, `--public-access` makes a VPC database
+reachable from the internet from its access rules (the address is billed), and
+`--auto-pause-minutes 60` pauses a
+database an hour after its last connection closes; it starts again by itself
+when someone connects. `pantech db update` changes all three.
+
+With backups on, `pantech db update <db> --pitr` keeps the database's
+transaction log too, and `pantech db get` shows its restore window.
+`pantech db create ... --restore-from <db> --restore-time 2026-12-15T03:46:30Z`
+then makes a new database as the source was at that second (same engine,
+version and zone; its own new password).
+
+`pantech db iam-token <db> --user app` makes a login that acts as the database
+user `app` and stops working 15 minutes later: connect over TLS with the
+printed login as the user name and the token as the password. It needs
+temporary logins on (`pantech db update <db> --temporary-logins`). The token is
+shown once; `-q` prints it alone, for a password variable. Each call makes a
+new login and is never retried.
 
 `pantech vm private-network attach <vm>` gives a standard VM an interface on
 its zone's private database network and prints the address to allow on a

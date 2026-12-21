@@ -263,7 +263,6 @@ type DatabaseStorageOption struct {
 	MinIsPlanDisk        bool    `json:"min_is_plan_disk"`
 	MaxGB                int     `json:"max_gb"`
 	StepGB               int     `json:"step_gb"`
-	ProvisionedIOPS      []int   `json:"provisioned_iops"`
 	PricePerGBMonthMinor *int64  `json:"price_per_gb_month_minor"`
 	Currency             *string `json:"currency"`
 }
@@ -352,8 +351,6 @@ type Database struct {
 	PooledHostname                   *string                            `json:"pooled_hostname"`
 	StorageAutoscalingEnabled        bool                               `json:"storage_autoscaling_enabled"`
 	MaxStorageGB                     *int                               `json:"max_storage_gb"`
-	StorageTier                      string                             `json:"storage_tier"`
-	ProvisionedIOPS                  *int                               `json:"provisioned_iops"`
 	CustomPort                       *int                               `json:"custom_port"`
 	PubliclyAccessible               bool                               `json:"publicly_accessible"`
 	PublicEndpoint                   *string                            `json:"public_endpoint"`

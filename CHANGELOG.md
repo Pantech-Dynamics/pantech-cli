@@ -7,7 +7,7 @@ Every pull request that changes what the CLI does adds a line under
 **Unreleased**. Releasing turns that heading into the version and its date; the
 release workflow refuses a tag that has no section here.
 
-## Unreleased
+## v0.20.0 — 2026-12-21
 
 - `pantech db export` and `pantech db exports --download` use the link that works over the internet when the platform offers one; `--private-network` picks the link for servers on the private network.
 - `pantech db alerts list` shows whether each rule is firing and what the last check read. Alert rules are now checked every 5 minutes, and email the organization's owners and admins when one fires and when it recovers.

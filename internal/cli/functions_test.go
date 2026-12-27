@@ -458,3 +458,22 @@ func TestFunctionsSecretErrorsNeverEchoValues(t *testing.T) {
 		t.Errorf("empty name with --stdin: %v", r.err)
 	}
 }
+
+// A deploy to a deprecated runtime goes ahead, and the API's notice is
+// shown as a warning (on stderr, so it never mixes with --json output).
+func TestFunctionsDeployWarnsOnADeprecatedRuntime(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "handler.go")
+	if err := os.WriteFile(file, []byte("package main"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, srv := newFakeAPI(t)
+	functionsByName(f)
+	f.on("POST /functions/fn_1/deploy", 202, `{"operation_id":"op_1","status":"submitting","version":{"number":2,"runtime":"go1.25",`+
+		`"handler":"main.Handler","memory_mib":128,"timeout_seconds":30,"environment":[],"state":"building","failure_reason":null,"active":false,`+
+		`"created_at":"2026-12-27T10:00:00Z","finished_at":null,"runtime_notice":"Go 1.25 (go1.25) is deprecated: move to Go 1.27 (go1.27)."}}`)
+	r := run(t, srv, "", "functions", "deploy", "hello", file, "--runtime", "go1.25", "--no-wait")
+	if r.err != nil || !strings.Contains(r.stderr, "go1.25) is deprecated") || strings.Contains(r.stdout, "deprecated") {
+		t.Fatalf("stdout %q stderr %q err %v", r.stdout, r.stderr, r.err)
+	}
+}

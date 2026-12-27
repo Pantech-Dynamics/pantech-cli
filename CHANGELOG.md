@@ -9,6 +9,8 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+- Functions: `--runtime go1.27` (Go 1.27). `go1.25` still deploys but is deprecated; a deploy to it prints the API's notice saying to move to `go1.27`.
+
 ## v0.21.0 — 2026-12-27
 
 - Custom images: `pantech images create --name <name> --from-instance <stopped vm>` (or `--from-snapshot`) makes an image of a VM's main disk, `--wait` waits until it is available; `pantech images list [--visibility all|public|private] | get | update | delete` manage them. `pantech images` on its own still lists images, with a new type column. Launch from one with `pantech vm create --image-id <image>` (by id or name). Billed per GiB-month at the snapshot rate, so creating one asks first. Enabled per organization.

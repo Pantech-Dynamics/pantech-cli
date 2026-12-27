@@ -837,7 +837,7 @@ repository public ask first (`--yes` to skip). A retention flag of `0` (or
 ```sh
 pantech functions create hello --public
 pantech functions deploy hello ./hello --runtime nodejs24 --secret TOKEN="$TOKEN"   # waits until it serves
-pantech functions deploy worker ./worker --runtime go1.25   # also python3.14, bun1.3, ruby3.3, php8.4…
+pantech functions deploy worker ./worker --runtime go1.27   # also python3.14, bun1.3, ruby3.3, php8.4… (go1.25 is deprecated)
 pantech functions invoke worker --async --data '{"order":42}'   # runs later, retried; follow with: pantech functions async list worker
 curl https://hello-<project code>.fn.pantechdynamics.com/?name=Ada   # the URL get and create print
 pantech functions secrets set STRIPE_KEY="$STRIPE_KEY"   # every function gets it within a minute, no deploy

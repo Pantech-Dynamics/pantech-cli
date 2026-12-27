@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"net/url"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -52,53 +51,6 @@ func newPlansCmd(a *app) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&placement, "placement", "", "standard or vpc")
 	return cmd
-}
-
-func newImagesCmd(a *app) *cobra.Command {
-	return &cobra.Command{
-		Use:   "images",
-		Short: "List the operating system images",
-		Long: `List the operating system images. An encrypted image keeps the VM's disk,
-its snapshots and backups encrypted at rest, each VM with its own key; it is
-listed only once encrypted VMs are enabled for your organization.
-
-The agent column lists the zones where a VM from the image can have the Pantech
-agent, and the dynamic ip column those where it can also have a dynamic IP
-(--dynamic-ip on "pantech vm create"); "—" means none. Some images can have the
-agent and no dynamic IP.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := a.client()
-			if err != nil {
-				return err
-			}
-			images, err := api.ListAll[api.Image](ctx(cmd), c, "/images", nil)
-			if err != nil {
-				return err
-			}
-			if printSimple(a, images, func(i api.Image) string { return i.Slug }) {
-				return nil
-			}
-			rows := make([][]string, len(images))
-			for i, img := range images {
-				encrypted := a.out.Dim("—")
-				if img.Encrypted {
-					encrypted = "yes"
-				}
-				zones := func(in []string) string {
-					if len(in) == 0 {
-						return a.out.Dim("—")
-					}
-					return strings.Join(in, ", ")
-				}
-				rows[i] = []string{img.Slug, img.Name + " " + img.Version, encrypted, a.out.Dim(strings.Join(img.Zones, ", ")),
-					zones(img.AgentZoneList()), zones(img.DynamicIPZoneList())}
-			}
-			a.out.Table([]string{"image", "name", "encrypted", "zones", "agent", "dynamic ip"}, rows)
-			a.out.Summary(count(len(images), "image"))
-			return nil
-		},
-	}
 }
 
 func newRegionsCmd(a *app) *cobra.Command {

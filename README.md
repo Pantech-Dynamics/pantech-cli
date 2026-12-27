@@ -50,7 +50,8 @@ so it stops working everywhere. `--keep-key` only forgets it. A key in
 
 ```
 pantech auth login | logout | status
-pantech vm list | get | create | start | stop | reboot | delete | ssh | change-ssh-key | access | sizing | activity    (alias: instances)
+pantech vm list | get | create | start | stop | reboot | rebuild | delete | ssh | change-ssh-key | access | sizing | activity    (alias: instances)
+pantech vm app show | password | open-admin                (a one-click app on a VM)
 pantech vm private-network attach | detach
 pantech vm dynamic-ip get | set | rotate | off
 pantech vm orders list | get
@@ -67,7 +68,9 @@ pantech volumes list | get | create | attach | detach | delete
 pantech snapshots list | get | create | delete
 pantech networks list | get | create | delete | subnets list | create | delete
 pantech public-ips list | get | create | attach | detach | delete     (alias: ips)
-pantech load-balancers list | get | create | update | delete           (alias: lb)
+pantech load-balancers list | get | create | update | delete | waf-events   (alias: lb)
+pantech load-balancers security show | set
+pantech ip-presets get cloudflare
 pantech kubernetes versions | list | get | create | configure | upgrade | start | stop | delete | kubeconfig   (alias: k8s)
 pantech security-groups list | get | create | delete | rules set | add | remove
 pantech ssh-keys list | add | delete
@@ -109,7 +112,14 @@ pantech map [--kind KIND]                                 (alias: resource-map)
 pantech goals list | get | create | update | delete | draft   (alias: goal)
 pantech goals proposals list | approve | reject
 pantech billing focus --month YYYY-MM [--format csv|json] [--output FILE]
-pantech plans | images | regions
+pantech plans | regions
+pantech images [list] | get | create | update | delete      (catalogue and custom images)
+pantech apps list | get                                    (one-click apps)
+pantech tunnel list | get | create | update | delete | summary | run   (alias: tunnels)
+pantech tunnel domains list | add | attach-certificate | detach-certificate | verify | remove
+pantech tunnel credentials list | create | revoke
+pantech pricing rate-card | estimate
+pantech completion bash | zsh | fish | powershell
 pantech operations get | wait
 pantech upgrade [version] [--check]                       (alias: update)
 pantech api <METHOD> <path> [--data JSON] [-f key=value]   anything else in the API
@@ -125,7 +135,8 @@ stderr is not a terminal, not with `--json` or `--quiet`, and never with
 Every command takes `--json` (the API's own JSON), `--quiet` (ids only) and `--yes`
 (no question before something that deletes or costs money; required when there
 is no terminal to ask in). Writes wait for their operation to finish unless you
-pass `--no-wait`.
+pass `--no-wait`; a few long ones, such as `pantech images create`, wait only
+with `--wait`.
 
 ### Encrypted VMs
 
@@ -292,6 +303,72 @@ seven days, one row per address and port, the most frequent first, with each
 address's country and network when known. It is recorded from connection
 metadata on the host (addresses, ports and counts), never what a connection
 carried.
+
+### Custom images and user data
+
+Bake your software and settings into an image once, then launch identical VMs
+from it in seconds instead of installing on each one.
+
+```sh
+pantech vm stop web-1                     # a stopped VM gives a consistent copy
+pantech images create --name web-base --from-instance web-1 --description "nginx + app deps" --wait
+pantech images list --visibility private
+pantech vm create --name web-2 --plan starter --image-id web-base --ssh-key deploy
+pantech vm rebuild web-3 --image-id web-base      # erase and reinstall an existing VM
+```
+
+Before imaging, remove what should not be in every copy: SSH host keys, API
+keys and tokens, `.env` files, shell history and logs. An image can also be
+made from a snapshot (`--from-snapshot`). It launches VMs only in its own
+region, on plans whose disk is at least its minimum, and is billed per
+GiB-month of its size at the snapshot rate until deleted, so `images create`
+asks first. Encrypted, Windows and copied VMs cannot be imaged. Custom images
+are enabled per organization.
+
+`--user-data` on `vm create` and `vm rebuild` runs cloud-init on first boot:
+
+```sh
+cat > cloud-init.yaml <<'YAML'
+#cloud-config
+packages: [nginx]
+runcmd:
+  - systemctl enable --now nginx
+YAML
+pantech vm create --name web-1 --plan starter --image ubuntu-24-04 --ssh-key deploy --user-data @cloud-init.yaml
+```
+
+Give `@file`, `@-` for stdin, or the text itself; it is sent exactly as written
+(never base64), at most 10 KiB, starting with `#cloud-config`, `#!`,
+`#cloud-boothook`, `## template: jinja` or `Content-Type: multipart/mixed`.
+Prefer `@file`: text on the command line stays in your shell history. User data
+may hold secrets, so the CLI never prints it, and the platform keeps it
+encrypted until the VM is set up and never returns it (`vm get` shows only
+whether there was some). Linux images only.
+
+### One-click apps
+
+Install an open-source app on a new VM at first boot, at a pinned and tested
+version. The app is free; you pay for the VM.
+
+```sh
+pantech apps list
+pantech apps get wordpress                         # minimum plan, ports, licence
+pantech vm create --name blog --plan standard --app wordpress \
+  --app-admin-email ada@example.com --app-domain blog.example.com --ssh-key deploy
+pantech vm app show blog                           # URL, administrator, firewall
+pantech vm app password blog                       # preseeded apps: shown once
+pantech vm app open-admin blog                     # first_visitor apps, once your account exists
+```
+
+A *preseeded* app has an administrator with a generated password, shown once
+by `vm app password` and then deleted: store it in your password manager and
+change it in the app. It refuses to print when stdout is not a terminal unless
+you pass `--yes`, so it does not land in a log by accident. A *first_visitor*
+app makes whoever opens it first its administrator, so its admin page (and
+SSH) answers only your address (`--app-admin-cidr`, default: the address you
+run the CLI from) until you create your account and run `vm app open-admin`.
+`--app` uses the app's own image and cannot be combined with `--user-data`.
+One-click apps are enabled per organization.
 
 ### Cost, size and activity
 
@@ -519,6 +596,105 @@ support.
 The CLI sends an `Idempotency-Key` with every write and retries network errors,
 429s and 5xxs with the same key, so a retried change never happens twice.
 
+### Load balancer security
+
+An https appliance load balancer can stop attacks and abuse before they reach
+your VMs.
+
+```sh
+# a new load balancer built for the web application firewall
+pantech lb create --name web --zone af-abj-1 --port 443 --protocol https --certificate cert_01JD… --waf detect --target web-1,web-2
+pantech lb waf-events web                          # what the rules matched
+pantech lb security set web --disable-rule 942100 --exclude /api/upload=920420
+pantech lb security set web --waf block            # once nothing legitimate is flagged
+pantech lb security set web --rate-limit 'path=/login,requests=10,window=60'
+pantech lb security set web --deny 203.0.113.0/24
+pantech lb security show web
+```
+
+- **WAF**: the OWASP Core Rule Set. Start in `detect` (records, refuses
+  nothing), tune with `waf-events`, `--disable-rule` and `--exclude`, then
+  `block`. `--paranoia 1-4` and `--body-limit-kb` tune how much it inspects;
+  `--fail-closed` refuses traffic when the engine is down instead of letting it
+  through uninspected. A paid monthly add-on on a load balancer created with
+  `--waf` (one created without it cannot turn it on later).
+- **Rate limits** (up to 10): `path=` prefix, `requests=`, `window=` seconds,
+  `key=ip|ip_path`, `action=429|deny`.
+- **IP lists**: `--allow` is never refused by rate limits or country rules;
+  `--deny` is always refused.
+- **Countries**: `--block-countries` or `--allow-countries` (part of the WAF).
+- **Behind Cloudflare**: `--trust-cloudflare` reads the real visitor address
+  from `CF-Connecting-IP`, only from Cloudflare's ranges; `--only-cloudflare`
+  refuses every connection that does not come through Cloudflare. Behind your
+  own proxy: `--trusted-proxy` with `--proxy-header`.
+
+`security set` reads the current settings and changes only what you pass; a
+list flag replaces its list, and `none` clears it. `--from-file` starts from a
+JSON file instead (unknown fields are refused). It asks first. For VMs behind
+Cloudflare without a load balancer, admit only Cloudflare in a security group:
+
+```sh
+pantech security-groups rules add web --source-preset cloudflare --rule ingress:tcp:443
+pantech ip-presets get cloudflare                  # the ranges, kept current by Pantech
+```
+
+### Pantech Tunnel
+
+Give a service on your own machine (a laptop, a server behind NAT) a public
+HTTPS address without opening a port. The `pantech-tunnel` client connects out
+to Pantech's edges and serves your local port through them.
+
+```sh
+pantech tunnel create --name my-app
+pantech tunnel credentials create laptop --code    # one-time login code, 15 minutes
+pantech tunnel run my-app --port 3000              # prints: install, log in, serve
+pantech tunnel get my-app                          # connected clients, traffic
+pantech tunnel domains add my-app app.example.com  # prints the CNAME and TXT records
+pantech tunnel domains verify my-app app.example.com
+pantech tunnel domains attach-certificate my-app app.example.com --certificate cert_01JD…
+pantech tunnel summary                             # this month against the free allowance
+```
+
+Anyone with the address can reach your service: share only what you mean to,
+and keep its own login on. A credential reaches only your tunnels; make one per
+machine so a lost laptop can be revoked alone. `--code` is recommended (the
+long-lived secret never passes through your clipboard); without it the secret
+(`ptc_…`) is printed once, for CI. Your first tunnel is free; others are
+billed per hour while they exist, and `tunnel create` asks first. Pantech
+Tunnel is enabled per organization.
+
+### Managed Valkey
+
+`--engine valkey` on `pantech db create` makes an in-memory key-value store
+that Redis clients speak to, for caches, sessions, queues and rate limits.
+
+```sh
+pantech db create --name cache --engine valkey --version 8.1 --plan starter --zone af-abj-1 \
+  --eviction-policy allkeys-lru --access-rule 203.0.113.4/32
+pantech db get cache            # connection URI, memory used against the limit, evictions
+pantech db update cache --eviction-policy noeviction
+```
+
+It is reached over TLS only, at the connection URI `db get` shows
+(`rediss://<user>@<host>:<port>/0`; add the password after the user name and
+verify the server with `pantech db ca-certificate`). `--eviction-policy`
+decides what happens when memory is full: `noeviction` (the default) refuses
+writes and keeps every key, which queues such as BullMQ, Sidekiq and Celery
+need; `allkeys-lru` removes the least recently used keys, right for a cache.
+
+### Prices and estimates
+
+```sh
+pantech pricing rate-card --currency NGN           # every meter and plan, before VAT
+pantech pricing estimate --machine plan=starter,count=2 --database plan=standard,storage-gb=50 \
+  --object-storage storage-gb=100,egress-gb=20 --include-vat
+pantech pricing estimate --file estimate.json --json
+```
+
+Each `estimate` line is a flag (repeat it for more lines) or a field of the
+`--file` request; `pantech pricing estimate --help` lists them. A line that
+cannot be priced is named and left out of the total, never guessed.
+
 ### DNS and domains
 
 `pantech dns` hosts zones on Pantech DNS, on Pantech's own name servers, and manages
@@ -716,6 +892,12 @@ sends `If-Match` with the version it just read (or `--if-match`), so a change
 made meanwhile is never overwritten. Pantech's own policies (`pol_pantech_…`)
 can be attached but not changed.
 
+`pantech iam actions` marks the actions that delete or revoke something in its
+destructive column. Shell completion offers Pantech's managed policy ids
+(`pol_pantech_…`, including `pol_pantech_tunnel_manager`,
+`pol_pantech_registry_admin` and `pol_pantech_webhook_manager`) wherever a
+policy is named.
+
 `attach`, `detach`, `policies update`, `policies delete`, `teams delete`, adding
 and removing team members, and `settings set --member-baseline none` ask first
 (`--yes` to skip): each changes what people may do within seconds. An email
@@ -779,6 +961,17 @@ A config file keeps every other server and setting; the old one is saved as
 is left alone. `--print` shows what would be added and changes nothing.
 `pantech mcp status` shows the hosted server, whether `pantech-mcp` is
 installed, and which apps already have Pantech.
+
+### Shell completion
+
+```sh
+pantech completion zsh > "${fpath[1]}/_pantech"    # zsh
+pantech completion bash > /etc/bash_completion.d/pantech   # bash
+pantech completion fish > ~/.config/fish/completions/pantech.fish
+```
+
+Commands, flags and fixed values (such as `--waf`, `--eviction-policy` and
+managed policy ids) complete.
 
 ### Exit codes
 

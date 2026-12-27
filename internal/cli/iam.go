@@ -156,9 +156,13 @@ func userID(cmd *cobra.Command, c *api.Client, ref string) (string, error) {
 func newIAMActionsCmd(a *app) *cobra.Command {
 	var service string
 	cmd := &cobra.Command{
-		Use:     "actions",
-		Short:   "List the actions policies are written in",
-		Example: "  pantech iam actions\n  pantech iam actions --service instances",
+		Use:   "actions",
+		Short: "List the actions policies are written in",
+		Long: `List the actions policies are written in. The baseline column marks actions
+the read member baseline grants; destructive marks actions that delete or
+revoke something: keep them from people who should not remove things, with
+a deny statement of your own or Pantech's pol_pantech_deny_delete.`,
+		Example: "  pantech iam actions\n  pantech iam actions --service tunnels",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -188,9 +192,13 @@ func newIAMActionsCmd(a *app) *cobra.Command {
 				if x.Read {
 					read = "read"
 				}
-				rows[i] = []string{x.Action, joinOr(x.ResourceTypes, "—"), read, x.Description}
+				destructive := ""
+				if x.Destructive {
+					destructive = "yes"
+				}
+				rows[i] = []string{x.Action, joinOr(x.ResourceTypes, "—"), read, destructive, x.Description}
 			}
-			a.out.Table([]string{"action", "resources", "baseline", "description"}, rows)
+			a.out.Table([]string{"action", "resources", "baseline", "destructive", "description"}, rows)
 			a.out.Summary(count(len(actions), "action"))
 			return nil
 		},
@@ -712,7 +720,38 @@ Pantech's managed policies (pol_pantech_…) can be attached but not changed.`,
 	}
 	cmd.AddCommand(newIAMPoliciesListCmd(a), newIAMPoliciesCreateCmd(a), newIAMPoliciesGetCmd(a), newIAMPoliciesUpdateCmd(a), newIAMPoliciesDeleteCmd(a),
 		newIAMPoliciesAttachmentsCmd(a), newIAMAttachCmd(a, true), newIAMAttachCmd(a, false))
+	// Completing a policy argument offers Pantech's managed policies, which
+	// every organization has; your own are named by id or name.
+	for _, sub := range cmd.Commands() {
+		if strings.Contains(sub.Use, "<policy>") {
+			sub.ValidArgsFunction = completeManagedPolicy
+		}
+	}
 	return cmd
+}
+
+// managedPolicyIDs are Pantech's managed policies.
+var managedPolicyIDs = []string{
+	"pol_pantech_read_only", "pol_pantech_developer",
+	"pol_pantech_network_admin", "pol_pantech_database_admin", "pol_pantech_dns_manager", "pol_pantech_domain_manager",
+	"pol_pantech_compute_admin", "pol_pantech_kubernetes_admin", "pol_pantech_object_storage_admin", "pol_pantech_functions_admin",
+	"pol_pantech_email_manager", "pol_pantech_certificate_manager", "pol_pantech_migrate_manager",
+	"pol_pantech_registry_push", "pol_pantech_registry_pull", "pol_pantech_registry_admin",
+	"pol_pantech_tunnel_manager", "pol_pantech_webhook_manager",
+	"pol_pantech_billing_manager", "pol_pantech_support", "pol_pantech_deny_delete", "pol_pantech_require_mfa_for_writes",
+}
+
+func completeManagedPolicy(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	var out []string
+	for _, id := range managedPolicyIDs {
+		if strings.HasPrefix(id, toComplete) {
+			out = append(out, id)
+		}
+	}
+	return out, cobra.ShellCompDirectiveNoFileComp
 }
 
 func newIAMPoliciesListCmd(a *app) *cobra.Command {

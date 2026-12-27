@@ -271,6 +271,12 @@ func dbDetail(out *output.Printer, d *api.Database) output.Detail {
 	if p := dbPooler(out, d); p != "" {
 		det.Sections[1] = append(det.Sections[1], output.Pair{"Pooler", p})
 	}
+	if d.Engine == "valkey" {
+		if d.ConnectionURI != nil && *d.ConnectionURI != "" {
+			det.Sections[1] = append(det.Sections[1], output.Pair{"Connection URI", *d.ConnectionURI + out.Dim(" (add :password after the user)")})
+		}
+		det.Sections = append(det.Sections, valkeyPairs(d))
+	}
 	if d.FailureCode != nil && *d.FailureCode != "" {
 		det.Sections = append(det.Sections, []output.Pair{{"Failed", *d.FailureCode}})
 	}
@@ -338,6 +344,13 @@ func dbStorage(out *output.Printer, d *api.Database) string {
 }
 
 func connectCommand(d *api.Database) string {
+	if d.Engine == "valkey" {
+		uri := fmt.Sprintf("rediss://%s@%s:%d/0", d.AdminUsername, *d.Hostname, d.Port)
+		if d.ConnectionURI != nil && *d.ConnectionURI != "" {
+			uri = *d.ConnectionURI
+		}
+		return fmt.Sprintf("valkey-cli -u %s --tls --cacert pantech-database-ca.pem --askpass", uri)
+	}
 	if d.Engine == "postgresql" {
 		if d.TLSRequired {
 			return fmt.Sprintf("psql \"host=%s port=%d user=%s dbname=defaultdb sslmode=verify-full sslrootcert=pantech-database-ca.pem\"", *d.Hostname, d.Port, d.AdminUsername)
@@ -358,7 +371,7 @@ func newDBCreateCmd(a *app) *cobra.Command {
 	var publicAccess bool
 	var storageGB, backupRetention, poolSize, maxStorageGB, autoPauseMinutes, customPort int
 	var noAccessRules, passwordStdin, noWait bool
-	var encryptionKeyRef string
+	var encryptionKeyRef, evictionPolicy string
 	var poolingEnabled, storageAutoscale, auditLogging, standby, encrypted, pitr bool
 	cmd := &cobra.Command{
 		Use:   "create",
@@ -386,9 +399,22 @@ multiple of the zone's step, at most its maximum: 10 GB and 2000 GB today, as
 "pantech db engines" shows); a size the zone does not allow is refused before
 anything is ordered. "pantech db storage resize" grows it later.
 Find engines and versions with "pantech db engines", plans with
-"pantech plans", zones with "pantech regions".`,
+"pantech plans", zones with "pantech regions".
+
+--engine valkey creates a managed Valkey server: an in-memory key-value store
+compatible with Redis clients, for caches, sessions, queues and rate limits.
+It is reached over TLS only, at the connection URI "pantech db get" shows
+(rediss://<user>@<host>:<port>/0; add the password after the user name).
+--eviction-policy decides what happens when its memory is full:
+  noeviction (default)  refuse new writes and keep every key: right for queues
+                        (BullMQ, Sidekiq, Celery) where losing a job is a bug
+  allkeys-lru           remove the least recently used keys: right for a cache
+  volatile-lru, allkeys-lfu, volatile-lfu, volatile-ttl
+                        the other policies "pantech db engines --json" lists
+Change it later with "pantech db update <db> --eviction-policy".`,
 		Example: `  pantech db create --name app --engine postgresql --version 18 --plan starter --zone af-abj-1 --access-rule 203.0.113.4/32
-  pantech db create --name app --engine mysql --version 8.4 --plan starter --zone af-abj-2 --subnet snet_123 --password-stdin < pw.txt`,
+  pantech db create --name app --engine mysql --version 8.4 --plan starter --zone af-abj-2 --subnet snet_123 --password-stdin < pw.txt
+  pantech db create --name cache --engine valkey --version 8.1 --plan starter --zone af-abj-1 --eviction-policy allkeys-lru --access-rule 203.0.113.4/32`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var password string
@@ -410,7 +436,18 @@ Find engines and versions with "pantech db engines", plans with
 			if err != nil {
 				return err
 			}
+			if evictionPolicy != "" {
+				if engine != "valkey" {
+					return &usageError{errors.New("--eviction-policy is for --engine valkey"), cmd}
+				}
+				if err := checkEvictionPolicy(evictionPolicy); err != nil {
+					return &usageError{err, cmd}
+				}
+			}
 			body := map[string]any{"name": name, "engine": engine, "version": version, "plan_slug": plan, "zone_id": zone}
+			if evictionPolicy != "" {
+				body["eviction_policy"] = evictionPolicy
+			}
 			if subnet != "" {
 				id, err := resolveSubnet(cmd, c, subnet)
 				if err != nil {
@@ -539,7 +576,7 @@ Find engines and versions with "pantech db engines", plans with
 			var accepted api.DatabaseOrderAccepted
 			res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodPost, Path: "/databases", Body: body}, &accepted)
 			if err != nil {
-				return err
+				return withHint(api.AsFlags(err, map[string]string{"eviction_policy": "--eviction-policy"}), dbEngineHints)
 			}
 			if !a.out.JSON {
 				a.showPassword(accepted.AdminUsername, accepted.Password, accepted.PasswordReturned, password != "", accepted.DatabaseID)
@@ -580,7 +617,8 @@ Find engines and versions with "pantech db engines", plans with
 	}
 	f := cmd.Flags()
 	f.StringVar(&name, "name", "", "its name (required)")
-	f.StringVar(&engine, "engine", "", "postgresql, mysql or mariadb (required)")
+	f.StringVar(&engine, "engine", "", "postgresql, mysql, mariadb or valkey (required)")
+	f.StringVar(&evictionPolicy, "eviction-policy", "", "valkey only: noeviction (default, for queues), allkeys-lru (for a cache), volatile-lru, allkeys-lfu, volatile-lfu or volatile-ttl")
 	f.StringVar(&version, "version", "", "a version from pantech db engines, e.g. 18 (required)")
 	f.StringVar(&plan, "plan", "", "plan slug, from pantech plans: vCPU, memory and storage (required)")
 	f.StringVar(&fromSnapshot, "from-snapshot", "", "restore data disk from a database snapshot id (snap_...)")
@@ -613,6 +651,8 @@ Find engines and versions with "pantech db engines", plans with
 	f.BoolVar(&noAccessRules, "no-access-rules", false, "start with no access rules at all")
 	f.BoolVar(&passwordStdin, "password-stdin", false, "read the admin password from stdin instead of having one generated")
 	f.BoolVar(&noWait, "no-wait", false, "return once ordered, without waiting for it to provision")
+	completeFlag(cmd, "engine", "postgresql", "mysql", "mariadb", "valkey")
+	completeFlag(cmd, "eviction-policy", evictionPolicies...)
 	for _, req := range []string{"name", "engine", "version", "plan", "zone"} {
 		_ = cmd.MarkFlagRequired(req)
 	}

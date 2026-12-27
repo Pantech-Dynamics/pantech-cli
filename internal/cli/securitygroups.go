@@ -186,6 +186,7 @@ add or rules remove.`,
 // group's rules are read, changed and written back whole, keeping the rest.
 func newSecurityGroupRulesChangeCmd(a *app, add bool) *cobra.Command {
 	var rules []string
+	var sourcePreset string
 	var noWait bool
 	cmd := &cobra.Command{
 		Use:   "add <security group>",
@@ -193,9 +194,18 @@ func newSecurityGroupRulesChangeCmd(a *app, add bool) *cobra.Command {
 		Long: `Add the --rule flags to a security group's rules. Rules it already has are
 left as they are. The group's rules are read and written back with the new
 ones, so run one change to a group at a time.`,
-		Example: `  pantech security-groups rules add web --rule ingress:tcp:22:203.0.113.4/32`,
-		Args:    cobra.ExactArgs(1),
+		Example: `  pantech security-groups rules add web --rule ingress:tcp:22:203.0.113.4/32
+  # HTTPS only from Cloudflare, kept current as its ranges change
+  pantech security-groups rules add web --source-preset cloudflare --rule ingress:tcp:443`,
+		Args: cobra.ExactArgs(1),
 	}
+	cmd.Long += `
+
+--source-preset cloudflare writes each --rule as DIRECTION:PROTOCOL:PORTS, with
+no CIDR: the rule admits Cloudflare's ranges (pantech ip-presets get cloudflare)
+and Pantech keeps them current, so a site behind Cloudflare can refuse
+everyone else. It is expanded into one rule per range. Ingress only; at most 5
+such rules a group.`
 	if !add {
 		cmd.Use = "remove <security group>"
 		cmd.Aliases = []string{"rm"}
@@ -203,15 +213,26 @@ ones, so run one change to a group at a time.`,
 		cmd.Long = `Remove the --rule flags from a security group's rules; each must match one
 exactly, as "pantech security-groups get" lists them. The group's rules are
 read and written back without them, so run one change to a group at a time.`
-		cmd.Example = `  pantech security-groups rules remove web --rule ingress:tcp:22:0.0.0.0/0`
+		cmd.Example = `  pantech security-groups rules remove web --rule ingress:tcp:22:0.0.0.0/0
+  pantech security-groups rules remove web --source-preset cloudflare --rule ingress:tcp:443`
+		cmd.Long += `
+
+--source-preset cloudflare with --rule DIRECTION:PROTOCOL:PORTS removes every
+Cloudflare range rule for those ports.`
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if len(rules) == 0 {
 			return &usageError{errors.New("give at least one --rule"), cmd}
 		}
-		parsed, err := parseRules(rules)
+		var parsed []api.SecurityGroupRule
+		var err error
+		if sourcePreset != "" {
+			parsed, err = parsePresetRules(rules, sourcePreset)
+		} else {
+			parsed, err = parseRules(rules)
+		}
 		if err != nil {
-			return err
+			return &usageError{err, cmd}
 		}
 		c, err := a.client()
 		if err != nil {
@@ -226,10 +247,13 @@ read and written back without them, so run one change to a group at a time.`
 			return err
 		}
 		var next []api.SecurityGroupRule
+		has := func(rules []api.SecurityGroupRule, r api.SecurityGroupRule) bool {
+			return slices.ContainsFunc(rules, func(x api.SecurityGroupRule) bool { return sameRule(x, r) })
+		}
 		if add {
 			next = append(next, g.Rules...)
 			for _, r := range parsed {
-				if !slices.Contains(next, r) {
+				if !has(next, r) {
 					next = append(next, r)
 				}
 			}
@@ -239,12 +263,12 @@ read and written back without them, so run one change to a group at a time.`
 			}
 		} else {
 			for _, r := range parsed {
-				if !slices.Contains(g.Rules, r) {
+				if !has(g.Rules, r) {
 					return fmt.Errorf("%s has no rule %s %s\nSee: pantech security-groups get %s", args[0], r.Direction, formatRule(r), args[0])
 				}
 			}
 			for _, r := range g.Rules {
-				if !slices.Contains(parsed, r) {
+				if !slices.ContainsFunc(parsed, func(p api.SecurityGroupRule) bool { return sameRule(r, p) }) {
 					next = append(next, r)
 				}
 			}
@@ -259,8 +283,46 @@ read and written back without them, so run one change to a group at a time.`
 		return a.runWrite(cmd, c, req, noWait, verb{"Updating", "Updated"}, args[0])
 	}
 	cmd.Flags().StringArrayVar(&rules, "rule", nil, "a rule, DIRECTION:PROTOCOL:PORTS:CIDR (repeatable)")
+	cmd.Flags().StringVar(&sourcePreset, "source-preset", "", "cloudflare: the rules admit Cloudflare's ranges, kept current; write each --rule as DIRECTION:PROTOCOL:PORTS")
+	completeFlag(cmd, "source-preset", "cloudflare")
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "return the operation id without waiting")
 	return cmd
+}
+
+// parsePresetRules reads --rule DIRECTION:PROTOCOL:PORTS for a managed
+// source such as cloudflare: the CIDR is left empty for the platform to
+// fill in.
+func parsePresetRules(specs []string, preset string) ([]api.SecurityGroupRule, error) {
+	if preset != "cloudflare" {
+		return nil, fmt.Errorf("--source-preset %q: the presets are: cloudflare", preset)
+	}
+	out := make([]api.SecurityGroupRule, 0, len(specs))
+	for _, spec := range specs {
+		s := strings.TrimSuffix(spec, ":")
+		if strings.Count(s, ":") != 2 {
+			return nil, fmt.Errorf("rule %q: with --source-preset write DIRECTION:PROTOCOL:PORTS, without a CIDR, e.g. ingress:tcp:443", spec)
+		}
+		rs, err := parseRules([]string{s + ":0.0.0.0/32"})
+		if err != nil {
+			return nil, err
+		}
+		r := rs[0]
+		if r.Direction != "ingress" {
+			return nil, fmt.Errorf("rule %q: --source-preset rules are ingress only", spec)
+		}
+		r.CIDR, r.SourcePreset = "", preset
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// sameRule matches a rule against one asked for. A preset rule asked for
+// (no CIDR) matches every range it was expanded into.
+func sameRule(have, want api.SecurityGroupRule) bool {
+	if want.SourcePreset != "" && want.CIDR == "" {
+		return have.SourcePreset == want.SourcePreset && have.Direction == want.Direction && have.Protocol == want.Protocol && have.PortRange == want.PortRange
+	}
+	return have == want
 }
 
 func parseRules(specs []string) ([]api.SecurityGroupRule, error) {
@@ -297,6 +359,12 @@ func formatRule(r api.SecurityGroupRule) string {
 	s := r.Protocol
 	if r.PortRange != "" {
 		s += " " + r.PortRange
+	}
+	if r.SourcePreset != "" {
+		if r.CIDR == "" {
+			return s + " from " + r.SourcePreset
+		}
+		return s + " from " + r.SourcePreset + " (" + r.CIDR + ")"
 	}
 	if r.Direction == "egress" {
 		return s + " to " + r.CIDR

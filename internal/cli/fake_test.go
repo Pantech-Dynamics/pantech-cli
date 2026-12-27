@@ -73,9 +73,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer PAN_test" {
 		f.t.Errorf("%s: Authorization = %q", key, r.Header.Get("Authorization"))
 	}
-	// Writes that take no key: a goal draft, and a database's temporary
-	// login (never kept to replay).
-	noKey := key == "POST /goals/draft" || (r.Method == http.MethodPost && strings.HasSuffix(path, "/iam-token"))
+	// Writes that take no key: a goal draft, a database's temporary login
+	// and an app's one-time password (never kept to replay).
+	noKey := key == "POST /goals/draft" || (r.Method == http.MethodPost && (strings.HasSuffix(path, "/iam-token") || strings.HasSuffix(path, "/app/credentials")))
 	switch {
 	case noKey && r.Header.Get("Idempotency-Key") != "":
 		f.t.Errorf("%s: an Idempotency-Key on a write that takes none", key)

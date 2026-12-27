@@ -12,6 +12,8 @@ type IAMAction struct {
 	Description   string   `json:"description"`
 	ResourceTypes []string `json:"resource_types"`
 	Read          bool     `json:"read"`
+	// Destructive marks an action that deletes or revokes something.
+	Destructive bool `json:"destructive"`
 }
 
 // IAMSettings is the organization's access setting.

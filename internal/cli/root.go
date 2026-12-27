@@ -49,13 +49,15 @@ func newRoot(a *app) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "pantech",
 		Short: "Manage Pantech Dynamics cloud from your terminal",
-		Long: `Manage Pantech Dynamics cloud from your terminal: virtual machines, managed
-databases, managed Kubernetes, volumes, snapshots, networks, public IPs, load
-balancers, security groups, SSH keys, webhooks, DNS zones and domains, a
+		Long: `Manage Pantech Dynamics cloud from your terminal: virtual machines and your own
+custom images, one-click apps, managed databases (PostgreSQL, MySQL, MariaDB
+and Valkey), managed Kubernetes, volumes, snapshots, networks, public IPs,
+load balancers with a web application firewall, security groups, SSH keys,
+tunnels to services on your own machine, webhooks, DNS zones and domains, a
 private container registry, teams and access policies, TLS certificates,
 migrations from other clouds, a map of what you run and what it costs, goals
-with changes for you to approve, billing exports and the catalogue, through
-the public API.
+with changes for you to approve, prices and estimates, billing exports and the
+catalogue, through the public API.
 
 Sign in with "pantech auth login". In CI, set PANTECH_API_KEY instead.`,
 		SilenceUsage:  true,
@@ -119,6 +121,10 @@ Sign in with "pantech auth login". In CI, set PANTECH_API_KEY instead.`,
 		newBillingCmd(a),
 		newPlansCmd(a),
 		newImagesCmd(a),
+		newAppsCmd(a),
+		newTunnelCmd(a),
+		newIPPresetsCmd(a),
+		newPricingCmd(a),
 		newRegionsCmd(a),
 		newOperationsCmd(a),
 		newAPICmd(a),

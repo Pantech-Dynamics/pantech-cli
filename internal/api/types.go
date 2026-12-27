@@ -48,6 +48,10 @@ type Instance struct {
 	} `json:"spec"`
 	Failure   *Failure `json:"failure"`
 	CreatedAt *string  `json:"created_at"`
+	// UserDataPresent says the VM was created, or last rebuilt, with user
+	// data; the user data itself is never returned.
+	UserDataPresent bool    `json:"user_data_present"`
+	CustomImageID   *string `json:"custom_image_id"`
 }
 
 func (v *Instance) InVPC() bool { return v.SubnetID != nil && *v.SubnetID != "" }
@@ -100,6 +104,19 @@ type Image struct {
 	// image the agent runs on that does not offer one. An older API does not
 	// send them; the agent's zones were the dynamic IP's then.
 	DynamicIPZones []string `json:"dynamic_ip_zones"`
+	// A custom image (cimg_…) is one of the organization's own, made from
+	// a stopped VM or a snapshot; the fields below are null on a catalogue
+	// image.
+	Visibility       string  `json:"visibility"`
+	Owner            *string `json:"owner"`
+	Description      *string `json:"description"`
+	Status           *string `json:"status"`
+	SizeBytes        *int64  `json:"size_bytes"`
+	MinDiskGB        *int    `json:"min_disk_gb"`
+	SourceInstanceID *string `json:"source_instance_id"`
+	SourceSnapshotID *string `json:"source_snapshot_id"`
+	SourceImageID    *string `json:"source_image_id"`
+	CreatedAt        *string `json:"created_at"`
 }
 
 // DynamicIPZoneList is where a dynamic IP can be turned on at creation.

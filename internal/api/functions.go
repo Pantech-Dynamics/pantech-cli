@@ -52,6 +52,8 @@ type FunctionVersion struct {
 	Active         bool             `json:"active"`
 	CreatedAt      *string          `json:"created_at"`
 	FinishedAt     *string          `json:"finished_at"`
+	// RuntimeNotice is set when the runtime is deprecated: what to move to.
+	RuntimeNotice *string `json:"runtime_notice,omitempty"`
 }
 
 // FunctionDeployment is an accepted deploy.

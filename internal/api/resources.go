@@ -21,6 +21,9 @@ type SecurityGroupRule struct {
 	Protocol  string `json:"protocol"`
 	PortRange string `json:"port_range"`
 	CIDR      string `json:"cidr"`
+	// SourcePreset is "cloudflare" for an ingress rule from a managed list
+	// of ranges, kept current by the platform; empty for a rule you wrote.
+	SourcePreset string `json:"source_preset,omitempty"`
 }
 
 type SecurityGroup struct {
@@ -151,6 +154,11 @@ type LoadBalancer struct {
 	ObservedState                string  `json:"observed_state"`
 	InSync                       *bool   `json:"in_sync"`
 	CreatedAt                    *string `json:"created_at"`
+	// Appliance, Security and WAFStatus: an appliance load balancer's VM,
+	// its security settings (https appliances) and its WAF engine's state.
+	Appliance *LoadBalancerAppliance `json:"appliance"`
+	Security  *LoadBalancerSecurity  `json:"security"`
+	WAFStatus *LoadBalancerWAFStatus `json:"waf_status"`
 }
 
 type KubernetesVersion struct {
@@ -252,6 +260,11 @@ type DatabaseEngine struct {
 	// Storage is the data disk sizes a new database may have, one entry per
 	// zone where the engine can be created and storage is offered.
 	Storage []DatabaseStorageOption `json:"storage"`
+	// EvictionPolicies are the policies a Valkey database may use, and
+	// DefaultEvictionPolicy the one it gets when none is asked for; empty
+	// for the SQL engines.
+	EvictionPolicies      []string `json:"eviction_policies"`
+	DefaultEvictionPolicy *string  `json:"default_eviction_policy"`
 }
 
 // DatabaseStorageOption is one zone's allowed data disk sizes for an engine.
@@ -289,9 +302,13 @@ type DatabaseIgnoredSecurityGroupRule struct {
 }
 
 type Database struct {
-	ID                               string                             `json:"id"`
-	Name                             string                             `json:"name"`
-	Engine                           string                             `json:"engine"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Engine string `json:"engine"`
+	// EvictionPolicy and ConnectionURI are Valkey's only (null otherwise);
+	// the URI carries the user name and never the password.
+	EvictionPolicy                   *string                            `json:"eviction_policy"`
+	ConnectionURI                    *string                            `json:"connection_uri"`
 	Version                          string                             `json:"version"`
 	Port                             int                                `json:"port"`
 	PlanID                           string                             `json:"plan_id"`

@@ -412,7 +412,8 @@ requirements.txt, go.mod, Gemfile or composer.json the dependencies install
 when it builds; Go code is compiled then.
 
 Runtimes: nodejs22, nodejs24, python3.12, python3.13, python3.14, bun1.3
-(TypeScript and JavaScript), go1.25, ruby3.3 and php8.4. The version serving
+(TypeScript and JavaScript), go1.27, ruby3.3 and php8.4. go1.25 still
+deploys but is deprecated: move Go functions to go1.27. The version serving
 keeps serving until the new one is ready, and if its build fails.
 
 Every deploy carries its whole environment: pass each variable again, or
@@ -426,7 +427,7 @@ shares belong in "pantech functions secrets", which needs no deploy.
   pantech functions deploy api ./api --runtime python3.14 --handler app.handler --memory 512
   pantech functions deploy hooks hooks.zip --runtime nodejs22 --env API_URL=https://x.example --secret TOKEN="$TOKEN"
   pantech functions deploy edge ./edge --runtime bun1.3            # index.ts
-  pantech functions deploy worker ./worker --runtime go1.25        # func Handler in package main
+  pantech functions deploy worker ./worker --runtime go1.27        # func Handler in package main
   pantech functions deploy site ./site --runtime php8.4 --handler index.handler
   pantech functions deploy api --reuse-code --runtime python3.14 --env-file .env --keep-secret DB_PASSWORD --memory 1024`,
 		Args: cobra.RangeArgs(1, 2),
@@ -511,6 +512,9 @@ shares belong in "pantech functions secrets", which needs no deploy.
 					"memory_mib": "--memory", "timeout_seconds": "--timeout", "environment": "--env/--secret/--keep-secret", "source": "<path>", "code": "<path>",
 					"reuse_code": "--reuse-code"}))
 			}
+			if n := d.Version.RuntimeNotice; n != nil && *n != "" {
+				a.out.Warn("%s", *n)
+			}
 			if noWait {
 				if a.out.JSON {
 					a.out.RawJSON(res.Body)
@@ -541,7 +545,7 @@ shares belong in "pantech functions secrets", which needs no deploy.
 }
 
 // functionRuntimes are the runtimes a deploy may name: a language and its version.
-var functionRuntimes = []string{"nodejs22", "nodejs24", "python3.12", "python3.13", "python3.14", "bun1.3", "go1.25", "ruby3.3", "php8.4"}
+var functionRuntimes = []string{"nodejs22", "nodejs24", "python3.12", "python3.13", "python3.14", "bun1.3", "go1.27", "go1.25", "ruby3.3", "php8.4"}
 
 // deployRequest is the body for <path>: one file inline as JSON, a folder
 // or a .zip as multipart (spec, then code).
@@ -1130,7 +1134,7 @@ func newFunctionsKeysCmd(a *app) *cobra.Command {
 		Short: "Create a key; prints it once",
 		Long: `Create a key. It is printed once, alone on stdout, and never shown again: store
 it now. Callers send it as "Authorization: Bearer <key>" or "X-Function-Key: <key>".`,
-		Example: "  pantech functions keys create orders-webhook --name stripe > key.txt",
+		Example: "  (umask 077; pantech functions keys create orders-webhook --name stripe > key.txt)   # only you can read the file",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()

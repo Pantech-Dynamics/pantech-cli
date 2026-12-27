@@ -778,7 +778,7 @@ never shown again: save it in your CI's secrets now. With --json it is the
   echo "$TOKEN" | docker login registry.pantechdynamics.com -u pantech --password-stdin
 
 or: pantech registry login --token-stdin < token.txt`,
-		Example: `  pantech registry tokens create --name github-actions --permission push --repo api/server > token.txt
+		Example: `  (umask 077; pantech registry tokens create --name github-actions --permission push --repo api/server > token.txt)
   pantech registry tokens create --name prod-cluster --permission pull --expires 365d`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

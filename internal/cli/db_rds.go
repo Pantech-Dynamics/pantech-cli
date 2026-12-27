@@ -56,6 +56,7 @@ func newDBUpdateCmd(a *app) *cobra.Command {
 	var maintDay string
 	var maintHour, backupHour, backupRetention, maxStorage, autoPause int
 	var pitr, publicAccess bool
+	var evictionPolicy string
 	cmd := &cobra.Command{
 		Use:   "update <database>",
 		Short: "Update a database's name, tags, backups, point-in-time recovery, maintenance window, storage autoscaling, audit log, auto-pause or public access",
@@ -94,13 +95,19 @@ With --public-access a database in a VPC subnet is also reachable from the
 internet, at its own public hostname ("pantech db get" shows it after about a
 minute), from the addresses in its access rules ("pantech db access-rules"). The
 public address is billed by the hour while it is held, also while the database
-is stopped. --public-access=false gives it back.`,
+is stopped. --public-access=false gives it back.
+
+--eviction-policy (Valkey only) changes what happens when memory is full:
+noeviction refuses writes and keeps every key (queues), allkeys-lru removes the
+least recently used keys (caches). It is applied to the running server within
+about 10 minutes, with no restart and no keys lost.`,
 		Example: `  pantech db update app --backup-retention 7 --backup-hour 2
   pantech db update app --backup-retention 7 --pitr
   pantech db update app --auto-minor-upgrade --maintenance-day sun --maintenance-hour 3
   pantech db update app --storage-autoscale --max-storage-gb 200
   pantech db update app --audit-logging --auto-pause-minutes 60
-  pantech db update app --public-access`,
+  pantech db update app --public-access
+  pantech db update cache --eviction-policy allkeys-lru`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
@@ -175,13 +182,19 @@ is stopped. --public-access=false gives it back.`,
 				}
 				body["publicly_accessible"] = publicAccess
 			}
+			if fl.Changed("eviction-policy") {
+				if err := checkEvictionPolicy(evictionPolicy); err != nil {
+					return &usageError{err, cmd}
+				}
+				body["eviction_policy"] = evictionPolicy
+			}
 			if len(body) == 0 {
 				return &usageError{fmt.Errorf("pass at least one setting to change (see --help)"), cmd}
 			}
 			var updated api.Database
 			res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodPatch, Path: "/databases/" + id, Body: body}, &updated)
 			if err != nil {
-				return err
+				return withHint(api.AsFlags(err, map[string]string{"eviction_policy": "--eviction-policy"}), dbEngineHints)
 			}
 			switch {
 			case a.out.JSON:
@@ -211,6 +224,8 @@ is stopped. --public-access=false gives it back.`,
 	f.IntVar(&autoPause, "auto-pause-minutes", 0, "pause the database after this many minutes with no connections, 15-10080; 0 turns it off")
 	f.BoolVar(&publicAccess, "public-access", false, "reach the database from the internet, from its access rules (VPC databases; the public address is billed)")
 	f.BoolVar(&tempLogins, "temporary-logins", false, "allow 15-minute logins from \"pantech db iam-token\"")
+	f.StringVar(&evictionPolicy, "eviction-policy", "", "valkey only: noeviction (queues), allkeys-lru (caches), volatile-lru, allkeys-lfu, volatile-lfu or volatile-ttl")
+	completeFlag(cmd, "eviction-policy", evictionPolicies...)
 	return cmd
 }
 

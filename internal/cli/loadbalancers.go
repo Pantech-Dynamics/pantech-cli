@@ -117,13 +117,19 @@ vpc_native, --zone without --subnet means appliance.
 
 An appliance load balancer can also end HTTPS: --protocol https with
 --certificate, an issued certificate from "pantech certificates", which is
-renewed on it by itself. It then speaks plain HTTP to your VMs.`,
+renewed on it by itself. It then speaks plain HTTP to your VMs.
+
+An https appliance load balancer can also protect your VMs: a web application
+firewall, rate limits, IP lists, country rules and trusted proxies. See
+"pantech load-balancers security --help".`,
 	}
 	cmd.AddCommand(
 		newLoadBalancersListCmd(a),
 		newLoadBalancersGetCmd(a),
 		newLoadBalancersCreateCmd(a),
 		newLoadBalancersUpdateCmd(a),
+		newLBSecurityCmd(a),
+		newLBWAFEventsCmd(a),
 		deleteCmd(a, loadBalancerKind, "Traffic to its port stops; the public IP stays yours.", resolveLoadBalancer),
 	)
 	return cmd
@@ -247,12 +253,20 @@ func newLoadBalancersGetCmd(a *app) *cobra.Command {
 			if len(targets) == 0 {
 				targets = append(targets, output.Pair{"Targets", "none yet"})
 			}
+			listen := lbListenPairs(l, allowed)
+			if l.Security != nil && l.Protocol == "https" {
+				waf := orOff(l.Security.WAF.Mode)
+				if l.WAFStatus != nil && l.WAFStatus.State != "" && l.WAFStatus.State != "off" {
+					waf += a.out.Dim(" (" + l.WAFStatus.State + ")")
+				}
+				listen = append(listen, output.Pair{"WAF", waf + a.out.Dim("  pantech lb security show "+l.Name)})
+			}
 			a.out.Print(output.Detail{
 				Title:    l.Name,
 				State:    lbState(a, l),
 				Subtitle: l.ID,
 				Sections: [][]output.Pair{
-					lbListenPairs(l, allowed),
+					listen,
 					{{"Kind", lbKind(l)}, {"Zone", output.Or(&l.ZoneID)}, {"Public IP", output.Or(&l.PublicIPID)}, {"Subnet", output.Or(&l.SubnetID)}, {"Network", output.Or(l.NetworkID)}},
 					targets,
 					{{"Created", output.When(l.CreatedAt)}},
@@ -264,7 +278,7 @@ func newLoadBalancersGetCmd(a *app) *cobra.Command {
 }
 
 func newLoadBalancersCreateCmd(a *app) *cobra.Command {
-	var name, zone, lbKindFlag, publicIP, subnet, algorithm, protocol string
+	var name, zone, lbKindFlag, publicIP, subnet, algorithm, protocol, waf string
 	var port, privatePort int
 	var allow, targets []string
 	var noWait bool
@@ -289,7 +303,13 @@ later with "pantech load-balancers update --targets".
 
 --protocol https (appliance only) ends TLS on the load balancer with
 --certificate, an issued certificate; --tls-policy picks modern (default) or
-tls13, and --redirect-http also answers port 80 with a redirect to HTTPS.`,
+tls13, and --redirect-http also answers port 80 with a redirect to HTTPS.
+
+--waf detect (recommended to start) or block turns on the web application
+firewall from the start (https appliance only): the load balancer is built for
+it on a 2 vCPU appliance, billed as that VM plus the monthly WAF add-on. A load
+balancer created without --waf cannot turn the WAF on later. Tune it with
+"pantech load-balancers security set" and "pantech load-balancers waf-events".`,
 		Example: `  # HTTPS in a standard zone
   pantech load-balancers create --name web --zone af-abj-1 --port 443 --private-port 8080 \
     --protocol https --certificate cert_01JD… --redirect-http --target web-1,web-2
@@ -320,6 +340,15 @@ tls13, and --redirect-http also answers port 80 with a redirect to HTTPS.`,
 				}
 			default:
 				return &usageError{fmt.Errorf("--protocol %q: use tcp or https", protocol), cmd}
+			}
+			switch waf {
+			case "", "off", "detect", "block":
+			default:
+				return &usageError{fmt.Errorf("--waf %q: use detect or block", waf), cmd}
+			}
+			wafOn := waf == "detect" || waf == "block"
+			if wafOn && protocol != "https" {
+				return &usageError{errors.New("--waf needs --protocol https on an appliance load balancer (--zone)"), cmd}
 			}
 			kind := lbKindFlag
 			if kind == "" {
@@ -373,12 +402,19 @@ tls13, and --redirect-http also answers port 80 with a redirect to HTTPS.`,
 				}
 				body["instance_ids"] = ids
 			}
+			if wafOn {
+				body["security"] = map[string]any{"waf": map[string]any{"mode": waf}}
+			}
 			if kind == "appliance" {
-				if err := a.confirm(fmt.Sprintf("Create load balancer %s? It runs on a VM in %s, billed as one.", name, zone)); err != nil {
+				q := fmt.Sprintf("Create load balancer %s? It runs on a VM in %s, billed as one.", name, zone)
+				if wafOn {
+					q = fmt.Sprintf("Create load balancer %s with the WAF in %s mode? It runs on a 2 vCPU VM in %s, billed as one, plus the monthly WAF add-on.", name, waf, zone)
+				}
+				if err := a.confirm(q); err != nil {
 					return err
 				}
 			}
-			return lbError(a.runCreate(cmd, c, api.Request{Method: http.MethodPost, Path: "/load-balancers", Body: body}, noWait, "load balancer "+name))
+			return withHint(lbError(a.runCreate(cmd, c, api.Request{Method: http.MethodPost, Path: "/load-balancers", Body: body}, noWait, "load balancer "+name)), lbSecurityHints)
 		},
 	}
 	f := cmd.Flags()
@@ -394,7 +430,9 @@ tls13, and --redirect-http also answers port 80 with a redirect to HTTPS.`,
 	f.StringSliceVar(&targets, "target", nil, "a VM to send traffic to, by id or name; repeat or comma-separate")
 	f.BoolVar(&noWait, "no-wait", false, "return the id without waiting")
 	f.StringVar(&protocol, "protocol", "", "tcp (default) or https (appliance only; needs --certificate)")
+	f.StringVar(&waf, "waf", "", "https appliance only: turn on the web application firewall, detect (record only) or block")
 	addTLSFlags(cmd, &tls)
+	completeFlag(cmd, "waf", "detect", "block")
 	for _, req := range []string{"name", "port"} {
 		_ = cmd.MarkFlagRequired(req)
 	}

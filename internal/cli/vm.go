@@ -33,6 +33,8 @@ func newVMCmd(a *app) *cobra.Command {
 		newVMPowerCmd(a, "stop", "Stop a running VM", "Stop %s? It stays billed for its disk.", verb{"Stopping", "Stopped"}),
 		newVMPowerCmd(a, "reboot", "Reboot a VM", "Reboot %s? Anything running on it is interrupted.", verb{"Rebooting", "Rebooted"}),
 		newVMDeleteCmd(a),
+		newVMRebuildCmd(a),
+		newVMAppCmd(a),
 		newVMSSHCmd(a),
 		newVMChangeSSHKeyCmd(a),
 		newVMPrivateNetworkCmd(a),
@@ -155,6 +157,9 @@ func vmDetail(out *output.Printer, vm *api.Instance) output.Detail {
 		network = append(network, output.Pair{"Private network", privateNetwork(out, vm)})
 	}
 	image := output.Or(vm.ImageSlug)
+	if vm.CustomImageID != nil && *vm.CustomImageID != "" {
+		image = *vm.CustomImageID + out.Dim(" (custom image)")
+	}
 	if vm.Encrypted {
 		image += out.Dim(" (encrypted)")
 	}
@@ -167,6 +172,9 @@ func vmDetail(out *output.Printer, vm *api.Instance) output.Detail {
 			network,
 			{{"Created", output.When(vm.CreatedAt)}},
 		},
+	}
+	if vm.UserDataPresent {
+		d.Sections[0] = append(d.Sections[0], output.Pair{"User data", "yes" + out.Dim(" (never shown)")})
 	}
 	if vm.Failure != nil {
 		d.Sections = append(d.Sections, []output.Pair{{"Failed", vm.Failure.Reason + out.Dim(" ("+vm.Failure.Code+")")}})
@@ -222,6 +230,8 @@ func newVMCreateCmd(a *app) *cobra.Command {
 	var dynamicIP, dynamicIPConnections string
 	var tags map[string]string
 	var noWait, encrypted bool
+	var imageID, userData string
+	var app appFlags
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a VM",
@@ -240,8 +250,34 @@ enabled per organization on request.
 (every_12_hours +60%, daily +50%, weekly +40%, monthly +30%). It applies to
 standard VMs only and requires --security-group pointing at a group that allows
 nothing from the private network's range. The image must list the VM's zone
-under "dynamic ip" in "pantech images".`,
+under "dynamic ip" in "pantech images".
+
+--image-id launches from one of your custom images (cimg_…, by id or name;
+see "pantech images list --visibility private") instead of --image. It must
+be in the VM's region, and the plan's disk at least the image's minimum.
+
+--user-data runs cloud-init on the VM's first boot: install packages, write
+files, add users, run commands. Give the text itself or @file (@- reads stdin);
+it is sent exactly as written, never base64-encoded, and must be at most 10 KiB
+of UTF-8 starting with #cloud-config, #!, #cloud-boothook, "## template: jinja"
+or "Content-Type: multipart/mixed". Prefer @file: text on the command line is
+kept in your shell history and visible to other users of this machine. User
+data may hold secrets: it is stored encrypted until the VM is set up, never
+logged and never shown again ("pantech vm get" says only whether there was
+some). Not for Windows images.
+
+--app installs a one-click app at first boot (see "pantech apps list"). The
+app's own image is used, so leave out --image; --user-data cannot be used with
+it. --app-admin-email is the app administrator's email (required by some apps),
+--app-domain the host name it will be served at (point its DNS at the VM
+yourself), --app-admin-cidr the address its admin page and SSH answer until you
+open it (default: the address you run this from), and --app-public-ip gives a
+VM in a VPC subnet a static public address with the app's ports opened (billed
+as a static IP). Follow the install with "pantech vm app show <vm>".`,
 		Example: `  pantech vm create --name web-1 --plan starter --image ubuntu-24-04 --ssh-key deploy
+  pantech vm create --name web-1 --plan starter --image ubuntu-24-04 --ssh-key deploy --user-data @cloud-init.yaml
+  pantech vm create --name web-2 --plan starter --image-id web-base --ssh-key deploy
+  pantech vm create --name blog --plan standard --app wordpress --app-admin-email ada@example.com --ssh-key deploy
   pantech vm create --name vault-1 --plan starter --image ubuntu-24-04 --encrypted --ssh-key deploy
   pantech vm create --name edge-1 --plan starter --image ubuntu-24-04 --ssh-key deploy --security-group locked --dynamic-ip weekly`,
 		Args: cobra.NoArgs,
@@ -250,6 +286,20 @@ under "dynamic ip" in "pantech images".`,
 			// without a key; say so before anything is sent or paid.
 			if strings.TrimSpace(sshKey) == "" {
 				return &usageError{errors.New(`--ssh-key is required: images have no password login, so it is how you log in (see "pantech ssh-keys list")`), cmd}
+			}
+			if err := checkVMImageFlags(image, imageID, encrypted, userData, &app); err != nil {
+				return &usageError{err, cmd}
+			}
+			if app.publicIP && subnet == "" {
+				return &usageError{errors.New("--app-public-ip is for a VM in a VPC subnet (--subnet): a standard VM has its own public address already"), cmd}
+			}
+			var userDataText string
+			if userData != "" {
+				text, err := readUserData(userData)
+				if err != nil {
+					return &usageError{err, cmd}
+				}
+				userDataText = text
 			}
 			if cmd.Flags().Changed("dynamic-ip-connections") && dynamicIP == "" {
 				return &usageError{errors.New("--dynamic-ip-connections requires --dynamic-ip"), cmd}
@@ -287,7 +337,33 @@ under "dynamic ip" in "pantech images".`,
 					return err
 				}
 			}
-			body := map[string]any{"name": name, "plan_slug": plan, "image_slug": image}
+			body := map[string]any{"name": name, "plan_slug": plan}
+			if image != "" {
+				body["image_slug"] = image
+			}
+			imageLabel := image
+			if imageID != "" {
+				id, err := resolveImageID(cmd, c, imageID)
+				if err != nil {
+					return err
+				}
+				body["image_id"] = id
+				imageLabel = "image " + imageID
+			}
+			if userDataText != "" {
+				body["user_data"] = userDataText
+			}
+			if app.slug != "" {
+				body["app_slug"] = app.slug
+				if settings := app.settings(); len(settings) > 0 {
+					body["app_settings"] = settings
+				}
+				if imageLabel == "" {
+					imageLabel = "app " + app.slug
+				} else {
+					imageLabel += ", app " + app.slug
+				}
+			}
 			id, err := resolveSSHKey(cmd, c, sshKey)
 			if err != nil {
 				return err
@@ -325,15 +401,18 @@ under "dynamic ip" in "pantech images".`,
 				body["tags"] = tags
 			}
 
-			question := fmt.Sprintf("Create %s (%s, %s)?", name, plan, image)
+			question := fmt.Sprintf("Create %s (%s, %s)?", name, plan, imageLabel)
 			price := planPrice(cmd, c, plan, placement)
 			switch {
 			case dynamicIP != "" && price != "":
-				question = fmt.Sprintf("Create %s (%s, %s) for about %s a month plus +%d%% for dynamic IP (%s)?", name, plan, image, price, dynamicIPSurcharge, dynamicIP)
+				question = fmt.Sprintf("Create %s (%s, %s) for about %s a month plus +%d%% for dynamic IP (%s)?", name, plan, imageLabel, price, dynamicIPSurcharge, dynamicIP)
 			case dynamicIP != "":
-				question = fmt.Sprintf("Create %s (%s, %s) with dynamic IP (%s, +%d%% surcharge)?", name, plan, image, dynamicIP, dynamicIPSurcharge)
+				question = fmt.Sprintf("Create %s (%s, %s) with dynamic IP (%s, +%d%% surcharge)?", name, plan, imageLabel, dynamicIP, dynamicIPSurcharge)
 			case price != "":
-				question = fmt.Sprintf("Create %s (%s, %s) for about %s a month?", name, plan, image, price)
+				question = fmt.Sprintf("Create %s (%s, %s) for about %s a month?", name, plan, imageLabel, price)
+			}
+			if app.publicIP {
+				question = strings.TrimSuffix(question, "?") + ", plus a static public IP for the app?"
 			}
 			if err := a.confirm(question); err != nil {
 				return err
@@ -355,8 +434,12 @@ under "dynamic ip" in "pantech images".`,
 					"address_rotation":             "--dynamic-ip",
 					"address_rotation.schedule":    "--dynamic-ip",
 					"address_rotation.connections": "--dynamic-ip-connections",
+					"image_id":                     "--image-id", "user_data": "--user-data",
+					"app_slug": "--app", "app_settings.admin_email": "--app-admin-email",
+					"app_settings.domain": "--app-domain", "app_settings.admin_access_cidr": "--app-admin-cidr",
+					"app_settings.public_ip": "--app-public-ip",
 				})
-				return dynamicIPError(cmd, c, "", name, err)
+				return withHint(dynamicIPError(cmd, c, "", name, err), vmCreateHints)
 			}
 			if noWait {
 				switch {
@@ -412,6 +495,10 @@ under "dynamic ip" in "pantech images".`,
 				if dynamicIP != "" {
 					a.out.Next("Dynamic IP", "pantech vm dynamic-ip get "+vm.Name)
 				}
+				if app.slug != "" {
+					a.out.Note("The app installs on first boot, which takes a few minutes.")
+					a.out.Next("App", "pantech vm app show "+vm.Name)
+				}
 			}
 			return nil
 		},
@@ -419,7 +506,10 @@ under "dynamic ip" in "pantech images".`,
 	f := cmd.Flags()
 	f.StringVar(&name, "name", "", "its name, also its hostname (required)")
 	f.StringVar(&plan, "plan", "", "plan slug, from pantech plans (required)")
-	f.StringVar(&image, "image", "", "image slug, from pantech images (required)")
+	f.StringVar(&image, "image", "", "image slug, from pantech images (required unless --image-id or --app)")
+	f.StringVar(&imageID, "image-id", "", "a custom image instead of --image, by id or name (pantech images list --visibility private)")
+	f.StringVar(&userData, "user-data", "", "cloud-init user data run on first boot: @file, @- for stdin, or the text itself (at most 10 KiB, sent as is)")
+	addAppFlags(cmd, &app)
 	f.StringVar(&sshKey, "ssh-key", "", "SSH key to install, by id or name (required)")
 	f.StringVar(&region, "region", "", "region code (default: the platform's region)")
 	f.StringVar(&subnet, "subnet", "", "VPC subnet, by id or name, for a VM without its own public IPv4")
@@ -431,7 +521,6 @@ under "dynamic ip" in "pantech images".`,
 	f.BoolVar(&noWait, "no-wait", false, "return once ordered, without waiting for it to provision")
 	_ = cmd.MarkFlagRequired("name")
 	_ = cmd.MarkFlagRequired("plan")
-	_ = cmd.MarkFlagRequired("image")
 	return cmd
 }
 
@@ -523,7 +612,15 @@ func newVMDeleteCmd(a *app) *cobra.Command {
 		Use:     "delete <vm>",
 		Aliases: []string{"rm"},
 		Short:   "Delete a VM and its root disk, by id or name",
-		Args:    cobra.ExactArgs(1),
+		Long: `Delete a VM and its root disk, by id or name. This cannot be undone; attached
+volumes are detached and kept.
+
+A one-click app VM in a VPC that was given a public IP (--app-public-ip) is
+deleted in two steps: first the static IP Pantech attached for it is released,
+then the VM itself is deleted automatically about a minute later. This command
+waits for both (--no-wait returns after asking). The rules and firewall Pantech
+made for the app go with it; your own resources are never removed.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -536,7 +633,7 @@ func newVMDeleteCmd(a *app) *cobra.Command {
 			if err := a.confirm(fmt.Sprintf("Delete %s (%s)? Its root disk is erased and cannot be recovered.", args[0], id)); err != nil {
 				return err
 			}
-			err = a.runWrite(cmd, c, api.Request{Method: http.MethodDelete, Path: "/instances/" + url.PathEscape(id)}, noWait, verb{"Deleting", "Deleted"}, args[0])
+			err = a.deleteVM(cmd, c, id, args[0], noWait)
 			if api.IsCode(err, "INSTANCE_HAS_PUBLIC_IP") {
 				return &hinted{err: err, hint: "Detach its public IP to keep the address (pantech public-ips detach <ip>), or release it (pantech public-ips delete <ip>), then delete the VM.\nSee: pantech public-ips list"}
 			}
@@ -545,6 +642,83 @@ func newVMDeleteCmd(a *app) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "return the operation id without waiting")
 	return cmd
+}
+
+// vmGoneTimeout bounds the wait for a VM the platform deletes by itself
+// after releasing its app's address (about a minute).
+var vmGoneTimeout = 10 * time.Minute
+
+// deleteVM deletes a VM and follows it. For a one-click app VM in a VPC with
+// a static IP the API answers with the address release (an operation on the
+// public IP, whose resource_id is the VM) and deletes the VM itself about a
+// minute later, so the VM is followed until it is gone too.
+func (a *app) deleteVM(cmd *cobra.Command, c *api.Client, id, ref string, noWait bool) error {
+	var accepted api.Accepted
+	res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodDelete, Path: "/instances/" + url.PathEscape(id)}, &accepted)
+	if err != nil {
+		return err
+	}
+	if noWait || accepted.OperationID == "" {
+		switch {
+		case a.out.JSON:
+			a.out.RawJSON(res.Body)
+		case accepted.OperationID == "":
+			a.out.Note("Nothing to change: %s is already as asked.", ref)
+		default:
+			a.out.Line("%s", accepted.OperationID)
+			a.out.Next("Follow it", "pantech operations wait "+accepted.OperationID)
+			a.out.Note("For a one-click app VM in a VPC with a public IP, this operation releases the address; the VM itself is deleted about a minute later (pantech vm get %s).", ref)
+		}
+		return nil
+	}
+	steps := a.out.Steps()
+	steps.Start("Deleting " + ref)
+	op, err := api.WaitOperation(ctx(cmd), c, accepted.OperationID, nil)
+	if err != nil {
+		steps.Fail("", "")
+		return err
+	}
+	if op.ResourceType == "public_ip" || op.Kind == "delete_public_ip" {
+		steps.Done("Released the app's static IP of "+ref, "")
+		steps.Start("Deleting " + ref + " (the platform does this about a minute after the release)")
+		if err := waitVMGone(ctx(cmd), c, id); err != nil {
+			steps.Fail("", "")
+			if errors.Is(err, context.DeadlineExceeded) {
+				return fmt.Errorf("the static IP of %s was released, but the VM is not deleted yet; check it with: pantech vm get %s", ref, ref)
+			}
+			return err
+		}
+	}
+	steps.Done("Deleted "+ref, "")
+	if a.out.JSON {
+		a.out.Value(op)
+	}
+	return nil
+}
+
+// waitVMGone polls a VM until the API no longer has it (404) or shows it
+// deleted, for at most vmGoneTimeout.
+func waitVMGone(parent context.Context, c *api.Client, id string) error {
+	cx, cancel := context.WithTimeout(parent, vmGoneTimeout)
+	defer cancel()
+	for {
+		var vm api.Instance
+		_, err := c.Do(cx, api.Request{Method: http.MethodGet, Path: "/instances/" + url.PathEscape(id)}, &vm)
+		var p *api.Problem
+		switch {
+		case errors.As(err, &p) && p.Status == http.StatusNotFound:
+			return nil
+		case err != nil:
+			return err
+		case vm.ObservedState == "deleted":
+			return nil
+		}
+		select {
+		case <-cx.Done():
+			return cx.Err()
+		case <-time.After(api.PollInterval):
+		}
+	}
 }
 
 // runWrite sends a write that answers with an operation, then follows it:

@@ -9,6 +9,25 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+- Functions: `--runtime go1.27` (Go 1.27). `go1.25` still deploys but is deprecated; a deploy to it prints the API's notice saying to move to `go1.27`.
+
+## v0.21.0 — 2026-12-27
+
+- Custom images: `pantech images create --name <name> --from-instance <stopped vm>` (or `--from-snapshot`) makes an image of a VM's main disk, `--wait` waits until it is available; `pantech images list [--visibility all|public|private] | get | update | delete` manage them. `pantech images` on its own still lists images, with a new type column. Launch from one with `pantech vm create --image-id <image>` (by id or name). Billed per GiB-month at the snapshot rate, so creating one asks first. Enabled per organization.
+- `pantech vm create --user-data @cloud-init.yaml` (or `@-`, or the text itself) runs cloud-init on first boot. It is sent as written, never base64, checked before anything is ordered (at most 10 KiB of UTF-8 in a format cloud-init recognises), and never printed; `pantech vm get` shows only that the VM has user data.
+- `pantech vm rebuild <vm> [--image <slug> | --image-id <image>] [--user-data @file]` erases a VM's main disk and reinstalls it, after asking.
+- One-click apps: `pantech apps list | get`, `pantech vm create --app <slug>` with `--app-admin-email`, `--app-domain`, `--app-admin-cidr` and `--app-public-ip`, and `pantech vm app show | password | open-admin <vm>`. `vm app password` shows a preseeded app's generated password once, never retries the request, and refuses to print it when stdout is not a terminal unless `--yes`.
+- Managed Valkey: `pantech db create --engine valkey [--eviction-policy …]`, `pantech db update <db> --eviction-policy …`; `pantech db get` shows the connection URI, memory used against the limit, evictions and clients, and a `valkey-cli` command to connect over TLS.
+- Pantech Tunnel: `pantech tunnel list | get | create | update | delete | summary | run`, `pantech tunnel domains list | add | attach-certificate | detach-certificate | verify | remove`, and `pantech tunnel credentials list | create [--code] | revoke`. `tunnel run` prints how to install the `pantech-tunnel` client, log it in and serve a port; a credential's secret or one-time code is printed once, alone on stdout, and its request is never retried. Creating a billed tunnel asks first.
+- Load balancer security: `pantech lb security show | set <lb>` (`--waf off|detect|block`, `--paranoia`, `--fail-closed`, `--body-limit-kb`, `--disable-rule`, `--exclude PATH=IDS`, `--rate-limit`, `--allow`, `--deny`, `--block-countries`, `--allow-countries`, `--trust-cloudflare`, `--trusted-proxy`, `--proxy-header`, `--only-cloudflare`, `--from-file`), changing only what is passed and asking first; `pantech lb waf-events <lb> [--action --rule --ip --since --until]`; `pantech lb create --waf detect|block`; `pantech lb get` shows the WAF's mode and state.
+- `pantech security-groups rules add|remove --source-preset cloudflare --rule ingress:tcp:443` admits Cloudflare's ranges, kept current by the platform; `pantech ip-presets get cloudflare` lists them.
+- Prices: `pantech pricing rate-card [--currency NGN|USD] [--product …]` lists every published price before VAT, and `pantech pricing estimate` estimates a month for VMs, databases, Kubernetes, load balancers, object storage, functions, public IPs, DNS zones, volumes, snapshots and networks, from flags or `--file`, with `--include-vat`.
+- `pantech iam actions` has a destructive column, and shell completion offers Pantech's managed policy ids, including the new `pol_pantech_tunnel_manager`, `pol_pantech_registry_admin` and `pol_pantech_webhook_manager`. Flags with fixed values (`--waf`, `--eviction-policy`, `--visibility`, `--currency`, `--source-preset`, …) complete in the shell.
+- One-click apps in a VPC subnet: `pantech vm app subnet-rules <vm> --acknowledge-subnet-wide` adds the subnet rules the app still needs, after showing them and asking, because a subnet rule admits traffic to every server in the subnet. The flag is required and never assumed, even with `--yes`. `pantech vm app show` lists the required rules, which are present or missing (with a suggested rule number), the subnet's access state and the rules Pantech added. `pantech vm delete` of a VPC app VM with a public IP waits for the address release and then for the VM, which the platform deletes about a minute later.
+- `pantech tunnel domains verify` explains `TUNNEL_DOMAIN_TAKEN` (the host name is verified on another tunnel).
+- Errors for the new products say what to do next, such as stopping a VM before imaging it or asking for a product to be enabled.
+- Deletes keep sending an Idempotency-Key, which the API now accepts but no longer requires.
+- Built with Go 1.27.5.
 - `pantech db create` no longer has `--storage-tier` or `--iops`: the provisioned-IOPS storage tier is no longer offered. Databases that already have it keep it.
 
 ## v0.20.0 — 2026-12-21

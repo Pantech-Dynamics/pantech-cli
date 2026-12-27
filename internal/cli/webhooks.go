@@ -186,7 +186,7 @@ shown again: save it now (pantech webhooks rotate-secret makes a new one).
 With --quiet it is the line before the id; with --json it is the "secret"
 field. At most 10 webhooks per organization; owners and admins only.`,
 		Example: `  pantech webhooks create --url https://example.com/hooks/pantech --event 'instance.*' --event invoice.paid
-  pantech webhooks create --url https://example.com/hooks/all --event '*' --description "Everything" > secret.txt`,
+  (umask 077; pantech webhooks create --url https://example.com/hooks/all --event '*' --description "Everything" > secret.txt)`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if len(events) == 0 {
@@ -375,7 +375,7 @@ stdout, and never shown again. For 24 hours every delivery is signed with both
 the new and the old secret, so you can update your receiver without dropping
 events. Each run rotates again: only the latest secret and the one before it
 sign.`,
-		Example: `  pantech webhooks rotate-secret whk_123 > secret.txt`,
+		Example: `  (umask 077; pantech webhooks rotate-secret whk_123 > secret.txt)   # only you can read the file`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()

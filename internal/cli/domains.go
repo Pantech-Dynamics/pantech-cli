@@ -1141,7 +1141,7 @@ take the domain away from Pantech. It is printed once, alone on stdout, and
 then only for an hour. Turn the transfer lock off first (pantech domains set
 <domain> --lock=off). It asks first (--yes to skip). Owners and admins only;
 an API key needs the delete scope.`,
-		Example: `  pantech domains auth-code example.com > code.txt`,
+		Example: `  (umask 077; pantech domains auth-code example.com > code.txt)   # only you can read the file`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -221,5 +222,27 @@ func TestTunnelCredentialSecretIsNeverRetried(t *testing.T) {
 	f.on("POST /tunnel-credentials", 409, `{"status":409,"code":"TUNNEL_CREDENTIAL_REPLAYED","detail":"Replayed."}`)
 	if r := run(t, srv, "", "tunnel", "credentials", "create", "ci"); r.err == nil || !strings.Contains(r.err.Error(), "revoke the credential") {
 		t.Fatalf("err = %v", r.err)
+	}
+}
+
+// The login hint for a new secret pipes the credential in from the
+// environment: the secret is printed once on stdout and never inside a
+// command, even when an older API put it in login_command.
+func TestTunnelCredentialSecretNeverInLoginCommand(t *testing.T) {
+	const want = `printf '%s' "$PANTECH_TUNNEL_CREDENTIAL" | pantech-tunnel login --credential -`
+	for name, login := range map[string]string{
+		"stdin form from the API": want,
+		"secret inline (old API)": "pantech-tunnel login --credential ptc_secretvalue",
+		"empty":                   "",
+	} {
+		f, srv := newFakeAPI(t)
+		f.on("POST /tunnel-credentials", 201, `{"id":"tuc_2","name":"ci","status":"active","secret":"ptc_secretvalue","enrollment_code":null,"login_command":`+strconv.Quote(login)+`}`)
+		r := run(t, srv, "", "tunnel", "credentials", "create", "ci")
+		if r.err != nil || r.stdout != "ptc_secretvalue\n" {
+			t.Fatalf("%s: stdout %q err %v", name, r.stdout, r.err)
+		}
+		if strings.Contains(r.stderr, "ptc_") || !strings.Contains(r.stderr, want) {
+			t.Errorf("%s: stderr %q", name, r.stderr)
+		}
 	}
 }

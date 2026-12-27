@@ -267,7 +267,7 @@ Because it can be shown only once, this refuses to print it when stdout is not
 a terminal (a pipe, a file or a CI log could keep it) unless you pass --yes.
 The password is printed alone on stdout; the login and URL go to stderr.`,
 		Example: `  pantech vm app password blog
-  pantech vm app password blog --yes > blog-admin.txt   # you take care of the file`,
+  (umask 077; pantech vm app password blog --yes > blog-admin.txt)   # only you can read the file`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !a.yes && !a.stdoutIsTerminal() {

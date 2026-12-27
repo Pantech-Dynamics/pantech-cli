@@ -728,7 +728,8 @@ stdout, and never again.`,
 		Use:   "create <name> [--code]",
 		Short: "Make a credential for one machine: a one-time login code (--code) or a secret",
 		Example: `  pantech tunnel credentials create laptop --code
-  pantech tunnel credentials create ci-runner > ptc.txt`,
+  (umask 077; pantech tunnel credentials create ci-runner > ptc.txt)   # a file only you can read
+  pantech-tunnel login --credential - < ptc.txt && rm ptc.txt`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args[0]) == 0 || len(args[0]) > 64 {
@@ -760,6 +761,7 @@ stdout, and never again.`,
 			case created.Secret != nil && *created.Secret != "":
 				a.out.Note("Tunnel credential secret for %s, shown once and never again. Store it as a secret now:", created.Name)
 				a.out.Line("%s", *created.Secret)
+				a.out.Next("On that machine, with it in PANTECH_TUNNEL_CREDENTIAL", secretLoginCommand(created))
 			default:
 				return fmt.Errorf("the credential %s was created but its secret was not returned: revoke it (pantech tunnel credentials revoke %s) and create another", created.ID, created.ID)
 			}
@@ -792,4 +794,20 @@ stdout, and never again.`,
 	}
 	cmd.AddCommand(list, create, revoke)
 	return cmd
+}
+
+// tunnelSecretLoginCommand logs in with a credential read from
+// PANTECH_TUNNEL_CREDENTIAL through a pipe: printf is a shell builtin, so the
+// secret never appears in argv (shell history, the process list).
+const tunnelSecretLoginCommand = `printf '%s' "$PANTECH_TUNNEL_CREDENTIAL" | pantech-tunnel login --credential -`
+
+// secretLoginCommand is the API's login command for a secret credential,
+// unless it carries the secret itself (an older API did): a secret is never
+// printed inside a command.
+func secretLoginCommand(created api.CreatedTunnelCredential) string {
+	login := created.LoginCommand
+	if login == "" || strings.Contains(login, "ptc_") || (created.Secret != nil && strings.Contains(login, *created.Secret)) {
+		return tunnelSecretLoginCommand
+	}
+	return login
 }

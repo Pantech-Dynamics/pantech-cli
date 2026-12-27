@@ -178,6 +178,17 @@ from a hidden prompt or a pipe. A password the platform generates (on `db create
 without `--password-stdin`, or `db password reset`) is printed once, alone on
 stdout, and can never be read again.
 
+Every secret the CLI prints once (passwords, tokens, keys, signing secrets,
+tunnel credentials, auth codes) is best sent straight to your secret store (your
+CI's secrets, a password manager). If you do save one to a file, create the file
+readable only by you: a plain `> file.txt` usually makes it readable by every user
+of the machine. Wrap the command in a subshell with `umask 077`, and delete the
+file once the secret is stored:
+
+```sh
+(umask 077; pantech tunnel credentials create ci-runner > ptc.txt)
+```
+
 A database's data disk is sized with `db create --storage-gb` (default: the
 plan's disk) and only ever grows: `db storage resize <db> --storage-gb N` refuses
 a size that is not larger, waits for the resize, and `db get` shows the size a
@@ -659,7 +670,9 @@ Anyone with the address can reach your service: share only what you mean to,
 and keep its own login on. A credential reaches only your tunnels; make one per
 machine so a lost laptop can be revoked alone. `--code` is recommended (the
 long-lived secret never passes through your clipboard); without it the secret
-(`ptc_…`) is printed once, for CI. Your first tunnel is free; others are
+(`ptc_…`) is printed once, for CI: keep it in your secret store and log in with
+`printf '%s' "$PANTECH_TUNNEL_CREDENTIAL" | pantech-tunnel login --credential -`,
+never with the secret on the command line. Your first tunnel is free; others are
 billed per hour while they exist, and `tunnel create` asks first. Pantech
 Tunnel is enabled per organization.
 
@@ -717,7 +730,7 @@ pantech domains renew example.com --years 1
 pantech domains set example.com --auto-renew=on --lock=on --privacy=on
 pantech domains nameservers example.com --pantech     # or --ns ns1.example.net --ns ns2.example.net
 pantech domains contact example.com [--set contact.json]
-pantech domains auth-code example.com > code.txt      # to move the domain elsewhere
+(umask 077; pantech domains auth-code example.com > code.txt)   # to move the domain elsewhere
 pantech domains orders example.com
 pantech domains retry-payment dor_… [--wait]          # an order waiting for its payment
 ```
@@ -777,7 +790,7 @@ pantech registry repos create api/server --keep-last 50 --keep-pattern "v*" [--i
 pantech registry repos update api/server --visibility public
 pantech registry tags list api/server
 pantech registry tags delete api/server v1
-pantech registry tokens create --name github-actions --permission push --repo api/server > token.txt
+(umask 077; pantech registry tokens create --name github-actions --permission push --repo api/server > token.txt)
 pantech registry login --token-stdin < token.txt      # how CI logs in
 pantech registry tokens revoke prt_…
 ```

@@ -1130,7 +1130,7 @@ func newFunctionsKeysCmd(a *app) *cobra.Command {
 		Short: "Create a key; prints it once",
 		Long: `Create a key. It is printed once, alone on stdout, and never shown again: store
 it now. Callers send it as "Authorization: Bearer <key>" or "X-Function-Key: <key>".`,
-		Example: "  pantech functions keys create orders-webhook --name stripe > key.txt",
+		Example: "  (umask 077; pantech functions keys create orders-webhook --name stripe > key.txt)   # only you can read the file",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()

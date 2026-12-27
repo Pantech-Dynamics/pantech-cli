@@ -530,7 +530,7 @@ link is never written through. The private key is never printed unless
 --stdout, which prints the full chain and then the key. Every export is
 recorded and emails every owner and admin, and it asks first.`,
 		Example: `  pantech certificates export cert_01JD… --out-dir /etc/ssl/example
-  pantech certificates export cert_01JD… --stdout --yes > bundle.pem`,
+  (umask 077; pantech certificates export cert_01JD… --stdout --yes > bundle.pem)   # the key: only you can read it`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if toStdout && cmd.Flags().Changed("out-dir") {

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const pipListBody = `{"data":[` +
@@ -153,5 +154,55 @@ func TestVMDeleteHintsAtItsPublicIP(t *testing.T) {
 	r := run(t, srv, "", "vm", "delete", "vm_1", "--yes")
 	if r.err == nil || !strings.Contains(r.err.Error(), "pantech public-ips detach") || !strings.Contains(r.err.Error(), "INSTANCE_HAS_PUBLIC_IP") {
 		t.Fatalf("err = %v", r.err)
+	}
+}
+
+func TestVMDeleteOfAVPCAppReleasesItsAddressThenWaitsForTheVM(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("DELETE /instances/vm_1", 202, `{"operation_id":"op_rel","resource_id":"vm_1","status":"submitting"}`).
+		on("GET /operations/op_rel", 200, `{"id":"op_rel","resource_type":"public_ip","resource_id":"pip_9","kind":"delete_public_ip","status":"succeeded","failure":null}`).
+		on("GET /instances/vm_1", 200, `{"id":"vm_1","name":"blog","desired_state":"deleted","observed_state":"running"}`).
+		on("GET /instances/vm_1", 200, `{"id":"vm_1","name":"blog","desired_state":"deleted","observed_state":"deleting"}`).
+		on("GET /instances/vm_1", 404, `{"status":404,"code":"INSTANCE_NOT_FOUND","detail":"No such instance."}`)
+	r := run(t, srv, "", "vm", "delete", "vm_1", "--yes")
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	if !strings.Contains(r.stderr, "Released the app's static IP of vm_1") || !strings.Contains(r.stderr, "Deleted vm_1") {
+		t.Fatalf("stderr %q", r.stderr)
+	}
+	if n := len(f.sent("GET", "/instances/vm_1")); n != 3 {
+		t.Fatalf("polled the VM %d times, want 3", n)
+	}
+}
+
+func TestVMDeleteOfAVPCAppReportsAVMStillThere(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("DELETE /instances/vm_1", 202, `{"operation_id":"op_rel","resource_id":"vm_1","status":"submitting"}`).
+		on("GET /operations/op_rel", 200, `{"id":"op_rel","resource_type":"public_ip","resource_id":"pip_9","kind":"delete_public_ip","status":"succeeded","failure":null}`).
+		on("GET /instances/vm_1", 200, `{"id":"vm_1","name":"blog","desired_state":"deleted","observed_state":"running"}`)
+	old := vmGoneTimeout
+	vmGoneTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { vmGoneTimeout = old })
+	r := run(t, srv, "", "vm", "delete", "vm_1", "--yes")
+	if r.err == nil || !strings.Contains(r.err.Error(), "released") || !strings.Contains(r.err.Error(), "pantech vm get vm_1") {
+		t.Fatalf("err = %v", r.err)
+	}
+}
+
+func TestVMDeletePlainWaitsForItsOwnOperationOnly(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("DELETE /instances/vm_1", 202, `{"operation_id":"op_del","resource_id":"vm_1","status":"submitting"}`).
+		on("GET /operations/op_del", 200, `{"id":"op_del","resource_type":"instance","resource_id":"vm_1","kind":"delete_instance","status":"succeeded","failure":null}`)
+	r := run(t, srv, "", "vm", "delete", "vm_1", "--yes")
+	if r.err != nil || !strings.Contains(r.stderr, "Deleted vm_1") || strings.Contains(r.stderr, "static IP") {
+		t.Fatalf("stderr %q err %v", r.stderr, r.err)
+	}
+	if n := len(f.sent("GET", "/instances/vm_1")); n != 0 {
+		t.Fatalf("polled the VM %d times, want none", n)
+	}
+	r = run(t, srv, "", "vm", "delete", "vm_1", "--yes", "--no-wait")
+	if r.err != nil || r.stdout != "op_del\n" || !strings.Contains(r.stderr, "about a minute later") {
+		t.Fatalf("stdout %q stderr %q err %v", r.stdout, r.stderr, r.err)
 	}
 }

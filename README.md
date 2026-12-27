@@ -51,7 +51,7 @@ so it stops working everywhere. `--keep-key` only forgets it. A key in
 ```
 pantech auth login | logout | status
 pantech vm list | get | create | start | stop | reboot | rebuild | delete | ssh | change-ssh-key | access | sizing | activity    (alias: instances)
-pantech vm app show | password | open-admin                (a one-click app on a VM)
+pantech vm app show | password | open-admin | subnet-rules (a one-click app on a VM)
 pantech vm private-network attach | detach
 pantech vm dynamic-ip get | set | rotate | off
 pantech vm orders list | get
@@ -369,6 +369,7 @@ pantech vm create --name blog --plan standard --app wordpress \
 pantech vm app show blog                           # URL, administrator, firewall
 pantech vm app password blog                       # preseeded apps: shown once
 pantech vm app open-admin blog                     # first_visitor apps, once your account exists
+pantech vm app subnet-rules blog --acknowledge-subnet-wide   # VPC only, see below
 ```
 
 A *preseeded* app has an administrator with a generated password, shown once
@@ -380,6 +381,29 @@ SSH) answers only your address (`--app-admin-cidr`, default: the address you
 run the CLI from) until you create your account and run `vm app open-admin`.
 `--app` uses the app's own image and cannot be combined with `--user-data`.
 One-click apps are enabled per organization.
+
+**Apps in a VPC subnet.** Outside a VPC the VM gets a firewall of its own that
+opens only the app's ports. In a VPC subnet the firewall rules belong to the
+subnet, and a subnet rule admits traffic to *every* server in the subnet, not
+only the app's. So Pantech never changes them by itself, and the app is not
+reachable from the internet until they exist, even with `--app-public-ip`.
+`pantech vm app show blog` lists the rules the app needs, which ones the subnet
+already admits, and a suggested rule number for each missing one. Safest first:
+put the app in a subnet of its own; or add narrower rules yourself
+(`pantech api POST /subnets/<subnet>/firewall-rules`); or let Pantech add
+exactly the missing ones:
+
+```sh
+pantech vm app show blog                                    # review "Required rules"
+pantech vm app subnet-rules blog --acknowledge-subnet-wide  # shows them and asks first
+```
+
+`--acknowledge-subnet-wide` is required and never assumed (`--yes` skips only
+the question). Rules already in place are left alone, your own rules are never
+changed, and the rules Pantech added are removed when the VM is deleted.
+Deleting such a VM with a public IP takes two steps: `pantech vm delete`
+releases the address first, and the platform deletes the VM about a minute
+later; the command waits for both.
 
 ### Cost, size and activity
 

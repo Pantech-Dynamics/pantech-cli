@@ -612,7 +612,15 @@ func newVMDeleteCmd(a *app) *cobra.Command {
 		Use:     "delete <vm>",
 		Aliases: []string{"rm"},
 		Short:   "Delete a VM and its root disk, by id or name",
-		Args:    cobra.ExactArgs(1),
+		Long: `Delete a VM and its root disk, by id or name. This cannot be undone; attached
+volumes are detached and kept.
+
+A one-click app VM in a VPC that was given a public IP (--app-public-ip) is
+deleted in two steps: first the static IP Pantech attached for it is released,
+then the VM itself is deleted automatically about a minute later. This command
+waits for both (--no-wait returns after asking). The rules and firewall Pantech
+made for the app go with it; your own resources are never removed.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -625,7 +633,7 @@ func newVMDeleteCmd(a *app) *cobra.Command {
 			if err := a.confirm(fmt.Sprintf("Delete %s (%s)? Its root disk is erased and cannot be recovered.", args[0], id)); err != nil {
 				return err
 			}
-			err = a.runWrite(cmd, c, api.Request{Method: http.MethodDelete, Path: "/instances/" + url.PathEscape(id)}, noWait, verb{"Deleting", "Deleted"}, args[0])
+			err = a.deleteVM(cmd, c, id, args[0], noWait)
 			if api.IsCode(err, "INSTANCE_HAS_PUBLIC_IP") {
 				return &hinted{err: err, hint: "Detach its public IP to keep the address (pantech public-ips detach <ip>), or release it (pantech public-ips delete <ip>), then delete the VM.\nSee: pantech public-ips list"}
 			}
@@ -634,6 +642,83 @@ func newVMDeleteCmd(a *app) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "return the operation id without waiting")
 	return cmd
+}
+
+// vmGoneTimeout bounds the wait for a VM the platform deletes by itself
+// after releasing its app's address (about a minute).
+var vmGoneTimeout = 10 * time.Minute
+
+// deleteVM deletes a VM and follows it. For a one-click app VM in a VPC with
+// a static IP the API answers with the address release (an operation on the
+// public IP, whose resource_id is the VM) and deletes the VM itself about a
+// minute later, so the VM is followed until it is gone too.
+func (a *app) deleteVM(cmd *cobra.Command, c *api.Client, id, ref string, noWait bool) error {
+	var accepted api.Accepted
+	res, err := c.Do(ctx(cmd), api.Request{Method: http.MethodDelete, Path: "/instances/" + url.PathEscape(id)}, &accepted)
+	if err != nil {
+		return err
+	}
+	if noWait || accepted.OperationID == "" {
+		switch {
+		case a.out.JSON:
+			a.out.RawJSON(res.Body)
+		case accepted.OperationID == "":
+			a.out.Note("Nothing to change: %s is already as asked.", ref)
+		default:
+			a.out.Line("%s", accepted.OperationID)
+			a.out.Next("Follow it", "pantech operations wait "+accepted.OperationID)
+			a.out.Note("For a one-click app VM in a VPC with a public IP, this operation releases the address; the VM itself is deleted about a minute later (pantech vm get %s).", ref)
+		}
+		return nil
+	}
+	steps := a.out.Steps()
+	steps.Start("Deleting " + ref)
+	op, err := api.WaitOperation(ctx(cmd), c, accepted.OperationID, nil)
+	if err != nil {
+		steps.Fail("", "")
+		return err
+	}
+	if op.ResourceType == "public_ip" || op.Kind == "delete_public_ip" {
+		steps.Done("Released the app's static IP of "+ref, "")
+		steps.Start("Deleting " + ref + " (the platform does this about a minute after the release)")
+		if err := waitVMGone(ctx(cmd), c, id); err != nil {
+			steps.Fail("", "")
+			if errors.Is(err, context.DeadlineExceeded) {
+				return fmt.Errorf("the static IP of %s was released, but the VM is not deleted yet; check it with: pantech vm get %s", ref, ref)
+			}
+			return err
+		}
+	}
+	steps.Done("Deleted "+ref, "")
+	if a.out.JSON {
+		a.out.Value(op)
+	}
+	return nil
+}
+
+// waitVMGone polls a VM until the API no longer has it (404) or shows it
+// deleted, for at most vmGoneTimeout.
+func waitVMGone(parent context.Context, c *api.Client, id string) error {
+	cx, cancel := context.WithTimeout(parent, vmGoneTimeout)
+	defer cancel()
+	for {
+		var vm api.Instance
+		_, err := c.Do(cx, api.Request{Method: http.MethodGet, Path: "/instances/" + url.PathEscape(id)}, &vm)
+		var p *api.Problem
+		switch {
+		case errors.As(err, &p) && p.Status == http.StatusNotFound:
+			return nil
+		case err != nil:
+			return err
+		case vm.ObservedState == "deleted":
+			return nil
+		}
+		select {
+		case <-cx.Done():
+			return cx.Err()
+		case <-time.After(api.PollInterval):
+		}
+	}
 }
 
 // runWrite sends a write that answers with an operation, then follows it:

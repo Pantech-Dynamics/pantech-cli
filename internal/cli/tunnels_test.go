@@ -246,3 +246,13 @@ func TestTunnelCredentialSecretNeverInLoginCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestTunnelDomainVerifyTakenElsewhere(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.on("GET /tunnels/tun_1/domains", 200, `{"data":[`+tunnelDomainBody+`],"next_cursor":null}`).
+		on("POST /tunnels/tun_1/domains/tud_1/verify", 409, `{"status":409,"code":"TUNNEL_DOMAIN_TAKEN","detail":"The host name is verified on another tunnel."}`)
+	r := run(t, srv, "", "tunnel", "domains", "verify", "tun_1", "app.example.com")
+	if r.err == nil || !strings.Contains(r.err.Error(), "verified on another tunnel") || !strings.Contains(r.err.Error(), "tunnel domains remove") {
+		t.Fatalf("err = %v", r.err)
+	}
+}

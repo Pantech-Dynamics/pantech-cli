@@ -28,7 +28,7 @@ var tunnelHints = map[string]string{
 	"TUNNEL_NAME_BLOCKED":               "That name is reserved or looks like impersonation: choose another.",
 	"TUNNEL_NAME_INVALID":               "A name is 3 to 40 lowercase letters, digits and dashes, starting with a letter and not ending with a dash.",
 	"TUNNEL_DOMAIN_LIMIT_REACHED":       "Remove a custom domain you no longer use: pantech tunnel domains list <tunnel>",
-	"TUNNEL_DOMAIN_TAKEN":               "That host name is already used by another tunnel.",
+	"TUNNEL_DOMAIN_TAKEN":               "That host name is verified on another tunnel, so this one cannot serve it. Remove it from the other tunnel first, or remove it here (pantech tunnel domains remove).",
 	"TUNNEL_TAKEN_DOWN":                 "This tunnel was taken down: pantech tunnel get <tunnel> shows why.",
 	"TUNNEL_DOMAIN_CERTIFICATE_INVALID": "Give an issued certificate that covers the host name: pantech certificates list",
 	"TUNNEL_DOMAIN_INVALID":             "Give a host name of your own, such as app.example.com.",

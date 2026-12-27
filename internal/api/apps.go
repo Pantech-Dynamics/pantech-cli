@@ -61,6 +61,28 @@ type InstanceApp struct {
 	InstallMinutes int     `json:"install_minutes"`
 	DocsURL        *string `json:"docs_url"`
 	InstanceState  *string `json:"instance_state"`
+	// VPC only (nil or empty outside one): the subnet, whether it already
+	// admits every rule the app needs, those rules, and the rules Pantech
+	// added at the customer's request.
+	SubnetID            *string                 `json:"subnet_id"`
+	SubnetAccess        *string                 `json:"subnet_access"`
+	RequiredSubnetRules []InstanceAppSubnetRule `json:"required_subnet_rules"`
+	AddedSubnetRuleIDs  []string                `json:"added_subnet_rule_ids"`
+}
+
+// InstanceAppSubnetRule is an ingress rule an app in a VPC subnet needs on
+// its subnet. A subnet rule admits traffic to every server in the subnet.
+type InstanceAppSubnetRule struct {
+	// A suggested free rule number; nil when the subnet already admits it.
+	Number    *int   `json:"number"`
+	Direction string `json:"direction"`
+	Protocol  string `json:"protocol"`
+	PortStart int    `json:"port_start"`
+	PortEnd   int    `json:"port_end"`
+	Source    string `json:"source"`
+	Action    string `json:"action"`
+	Purpose   string `json:"purpose"`
+	Present   bool   `json:"present"`
 }
 
 // AppCredentials is a preseeded app's generated administrator password,

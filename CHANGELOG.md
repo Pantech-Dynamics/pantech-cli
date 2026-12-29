@@ -9,6 +9,7 @@ release workflow refuses a tag that has no section here.
 
 ## Unreleased
 
+- Databases: `pantech db get` shows a MySQL or MariaDB database's fallback port beside its endpoint while it is reached by its host name on 3306, and its connect command now works there: `mysql … --ssl-mode=REQUIRED --tls-sni-servername=<host>` for MySQL (the mysql command line before 8.1 has no such option: use the fallback port), and the `mariadb` command line for MariaDB.
 - Functions: `--runtime go1.27` (Go 1.27). `go1.25` still deploys but is deprecated; a deploy to it prints the API's notice saying to move to `go1.27`.
 
 ## v0.21.0 — 2026-12-27

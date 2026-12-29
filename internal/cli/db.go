@@ -214,6 +214,9 @@ func dbDetail(out *output.Printer, d *api.Database) output.Detail {
 	endpoint := "—"
 	if d.Hostname != nil && *d.Hostname != "" {
 		endpoint = fmt.Sprintf("%s:%d", *d.Hostname, d.Port)
+		if d.FallbackPort != nil && *d.FallbackPort > 0 {
+			endpoint += out.Dim(fmt.Sprintf(" (port %d for clients that cannot send the host name)", *d.FallbackPort))
+		}
 	}
 	rules := make([]string, len(d.AccessRules))
 	for i, r := range d.AccessRules {
@@ -357,10 +360,25 @@ func connectCommand(d *api.Database) string {
 		}
 		return fmt.Sprintf("psql \"host=%s port=%d user=%s dbname=defaultdb sslmode=require\"", *d.Hostname, d.Port, d.AdminUsername)
 	}
-	if d.TLSRequired {
-		return fmt.Sprintf("mysql -h %s -P %d -u %s -p --ssl-mode=VERIFY_IDENTITY --ssl-ca=pantech-database-ca.pem", *d.Hostname, d.Port, d.AdminUsername)
+	host := *d.Hostname
+	if d.Engine == "mariadb" {
+		// The mariadb command line sends the host name over TLS by itself.
+		if d.TLSRequired {
+			return fmt.Sprintf("mariadb -h %s -P %d -u %s -p --ssl --ssl-verify-server-cert --ssl-ca=pantech-database-ca.pem", host, d.Port, d.AdminUsername)
+		}
+		return fmt.Sprintf("mariadb -h %s -P %d -u %s -p --ssl", host, d.Port, d.AdminUsername)
 	}
-	return fmt.Sprintf("mysql -h %s -P %d -u %s -p", *d.Hostname, d.Port, d.AdminUsername)
+	// The mysql command line sends the host name only when told to (8.1 and
+	// later); a database reached by name needs it. Older clients use the
+	// fallback port shown beside the endpoint.
+	sni := ""
+	if d.FallbackPort != nil && *d.FallbackPort > 0 {
+		sni = " --tls-sni-servername=" + host
+	}
+	if d.TLSRequired {
+		return fmt.Sprintf("mysql -h %s -P %d -u %s -p --ssl-mode=VERIFY_IDENTITY --ssl-ca=pantech-database-ca.pem%s", host, d.Port, d.AdminUsername, sni)
+	}
+	return fmt.Sprintf("mysql -h %s -P %d -u %s -p --ssl-mode=REQUIRED%s", host, d.Port, d.AdminUsername, sni)
 }
 
 func newDBCreateCmd(a *app) *cobra.Command {
